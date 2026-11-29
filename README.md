@@ -21,7 +21,7 @@ Hace falta una base PostgreSQL y las URLs de los otros dos servicios.
    ```bash
    ./gradlew bootRun
    ```
-   Flyway aplica las migraciones (`V1`–`V4`) al arrancar. El servicio queda en
+   Flyway aplica todas las migraciones de `src/main/resources/db/migration` (hoy `V1`–`V9`) al arrancar. El servicio queda en
    `http://localhost:8080`.
 
 ### Build y tests
@@ -92,13 +92,13 @@ Todos requieren identidad (ver Autenticación). Errores con el formato común
 ### Snippets
 | Método | Path | Descripción |
 |---|---|---|
-| `POST` | `/snippets` | Crear desde editor (JSON) |
+| `POST` | `/snippets` | Crear desde editor (JSON). `name`, `description`, `language` y `version` son obligatorios (no vacíos) |
 | `POST` | `/snippets/revalidate` | Re-encola el lint de todos tus snippets (OWNER) con tus reglas. Responde **202** `{queued}`. Útil para demos de la revalidación |
 | `POST` | `/snippets/format` | Formatear contenido `{content, language, version}` con tus reglas FORMAT → `{content}`; 422 si es inválido (D21) |
-| `POST` | `/snippets/upload` | Crear desde archivo (multipart) |
+| `POST` | `/snippets/upload` | Crear desde archivo (multipart: `file`, `name`, `description`, `language`, `version`, todos obligatorios) |
 | `GET` | `/snippets/{id}` | Ver un snippet (incluye `sharedWith` si sos OWNER) |
 | `GET` | `/snippets` | Listar con `relation`, `name`, `language`, `lintStatus`, `sort`, `order`, `page`, `size` |
-| `PUT` | `/snippets/{id}` | Actualizar (editor); revalida y re-lintea si cambia el contenido |
+| `PUT` | `/snippets/{id}` | Actualizar (editor, parcial); revalida y re-lintea si cambia el contenido. `description`, si viene, no puede ser vacía |
 | `PUT` | `/snippets/{id}/upload` | Actualizar (archivo) |
 | `DELETE` | `/snippets/{id}` | Borrar (snippet + tests + permisos) |
 | `GET` | `/snippets/{id}/download?formatted` | Descargar original o formateado (`formatted_content` guardado, o al vuelo con reglas del owner, D15/D21) |
@@ -138,10 +138,30 @@ Todos requieren identidad (ver Autenticación). Errores con el formato común
 | `GET` | `/snippets/{id}/tests` | Listar tests |
 | `PUT` | `/snippets/{id}/tests/{testId}` | Actualizar un test |
 | `DELETE` | `/snippets/{id}/tests/{testId}` | Borrar un test |
-| `POST` | `/snippets/{id}/tests/{testId}/run` | Correr un test (delega el assert en Language) |
+| `POST` | `/snippets/{id}/tests/{testId}/run` | Correr un test, respuesta única al final (delega el assert en Language) |
+| `WS` | `/snippets/{id}/tests/{testId}/run?access_token=<JWT>` | Correr un test transmitiendo la salida en vivo (US 9). En prod: `wss://<host>/api/snippets/{id}/tests/{testId}/run` |
 
-Al actualizar el contenido de un snippet, todos sus tests se corren automáticamente
-(US 16, D13).
+`lastStatus` de un test (`GET /snippets/{id}/tests`): `NOT_RUN`, `PENDING`, `PASSED` o `FAILED`.
+
+**WebSocket de test (US 9).** Misma autenticación que `/snippets/{id}/run` (JWT en `?access_token=`) y
+permiso READ sobre el snippet; el test debe ser del snippet. Snippets abre la sesión con Language
+(`/languages/{lang}/run`), manda `start` y contesta cada `input-request` con el siguiente elemento de
+`inputs` del test. Si se acaban los inputs corta la ejecución y el test termina `FAILED` con
+`"El test no tiene suficientes inputs"`. El cliente puede mandar `{"type":"stop"}` para abortar
+(se cierra con 1000, sin resultado ni cambio de estado). Mensajes del servidor:
+- `{"type":"output","value":"<línea>"}` por cada salida, apenas ocurre.
+- `{"type":"result","testId","status":"PASSED"|"FAILED","expectedOutputs","actualOutputs","error":null|{rule,message,line,column}}`
+  al final y cierre 1000. `PASSED` si `actualOutputs` es igual a `expectedOutputs` (orden y tamaño) y no hay
+  error. Se persiste `lastStatus`.
+- `{"type":"error","message"}` ante problemas de infraestructura (snippet/test inexistente, sin permiso,
+  Language caído u ocupado, timeout `RUN_IDLE_TIMEOUT`) y cierre (1008 si identidad/permiso/inexistente, 1011 el resto).
+
+**Tests automáticos (US 16, D13).** Al actualizar el contenido de un snippet, el `PUT` marca todos sus
+tests `PENDING` en la misma transacción y responde sin esperar; después del commit se publica una tarea
+`TEST` por test en Redis Streams y Language la procesa (`ResultsConsumer` aplica `PASSED`/`FAILED`). Un test
+que falla no frena a los demás ni afecta al update. El reaper re-encola los `PENDING` pasado `TASK_TIMEOUT`
+(hasta 3 veces; después `FAILED`), así que ninguno queda `PENDING` para siempre. La UI hace polling de
+`GET /snippets/{id}/tests`.
 
 ### Reglas y lenguajes
 | Método | Path | Descripción |

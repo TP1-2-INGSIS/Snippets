@@ -126,7 +126,8 @@ class AssetsModeIntegrationTest {
             .post()
             .uri("/snippets")
             .contentType(MediaType.APPLICATION_JSON)
-            .body(new CreateSnippetRequest("Assets one", null, "printscript", "1.1", "println(1);"))
+            .body(
+                new CreateSnippetRequest("Assets one", "desc", "printscript", "1.1", "println(1);"))
             .retrieve()
             .body(SnippetDetail.class);
 
@@ -172,7 +173,7 @@ class AssetsModeIntegrationTest {
             .post()
             .uri("/snippets")
             .contentType(MediaType.APPLICATION_JSON)
-            .body(new CreateSnippetRequest("Fails", null, "printscript", "1.1", "x"))
+            .body(new CreateSnippetRequest("Fails", "desc", "printscript", "1.1", "x"))
             .exchange((req, res) -> res.getStatusCode().value());
 
     assertThat(response).isEqualTo(502);

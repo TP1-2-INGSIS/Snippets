@@ -8,6 +8,7 @@ import com.ingsis.snippets.clients.permission.PermissionAction;
 import com.ingsis.snippets.clients.permission.PermissionClient;
 import com.ingsis.snippets.clients.permission.PermissionRole;
 import com.ingsis.snippets.clients.permission.SnippetPermission;
+import com.ingsis.snippets.common.error.BadRequestException;
 import com.ingsis.snippets.common.error.DownstreamException;
 import com.ingsis.snippets.common.error.InvalidSnippetException;
 import com.ingsis.snippets.common.error.NotFoundException;
@@ -169,6 +170,9 @@ public class SnippetService {
       snippet.setName(request.name());
     }
     if (request.description() != null) {
+      if (request.description().isBlank()) {
+        throw BadRequestException.invalidField("description", "must not be blank");
+      }
       snippet.setDescription(request.description());
     }
     if (request.language() != null) {

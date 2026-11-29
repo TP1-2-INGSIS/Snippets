@@ -4,6 +4,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
@@ -16,35 +17,73 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.socket.WebSocketHandler;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
+import org.springframework.web.socket.config.annotation.ServletWebSocketHandlerRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
 import org.springframework.web.socket.server.HandshakeInterceptor;
+import org.springframework.web.socket.server.support.WebSocketHandlerMapping;
 
-/** Registers {@code /snippets/{id}/run}. Identity was already resolved by Spring Security. */
+/**
+ * Registers {@code /snippets/{id}/run} and {@code /snippets/{id}/tests/{testId}/run}. Identity was
+ * already resolved by Spring Security.
+ */
 @Configuration(proxyBeanMethods = false)
 @EnableWebSocket
 @EnableConfigurationProperties(RunProperties.class)
 class RunWebSocketConfig implements WebSocketConfigurer {
 
   static final String PATH = "/snippets/{id}/run";
+  static final String TEST_PATH = "/snippets/{id}/tests/{testId}/run";
   static final String ATTR_USER = "run.userId";
   static final String ATTR_SNIPPET = "run.snippetId";
+  static final String ATTR_TEST = "run.testId";
 
   private static final Pattern PATH_REGEX = Pattern.compile("^/snippets/([^/]+)/run$");
+  private static final Pattern TEST_PATH_REGEX =
+      Pattern.compile("^/snippets/([^/]+)/tests/([^/]+)/run$");
 
   private final RunHandler handler;
+  private final TestRunHandler testHandler;
 
-  RunWebSocketConfig(RunHandler handler) {
+  RunWebSocketConfig(RunHandler handler, TestRunHandler testHandler) {
     this.handler = handler;
+    this.testHandler = testHandler;
   }
 
   @Override
   public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
+    // The test-run path is also a REST POST: the WebSocket mapping must be asked first, and
+    // (see upgradeOnlyMatching) answer only to real upgrade requests.
+    if (registry instanceof ServletWebSocketHandlerRegistry servletRegistry) {
+      servletRegistry.setOrder(-1);
+    }
     // Authentication is the token (not cookies), so any origin may open the socket.
     registry
         .addHandler(handler, PATH)
-        .addInterceptors(new IdentityInterceptor())
+        .addInterceptors(new IdentityInterceptor(PATH_REGEX))
         .setAllowedOrigins("*");
+    registry
+        .addHandler(testHandler, TEST_PATH)
+        .addInterceptors(new IdentityInterceptor(TEST_PATH_REGEX))
+        .setAllowedOrigins("*");
+  }
+
+  /**
+   * Makes the WebSocket handler mapping match only WebSocket upgrade requests, so a plain HTTP
+   * request to the same path (the REST {@code POST /snippets/{id}/tests/{testId}/run}) still
+   * reaches its controller.
+   */
+  @Bean
+  static BeanPostProcessor upgradeOnlyMatching() {
+    return new BeanPostProcessor() {
+      @Override
+      public Object postProcessAfterInitialization(Object bean, String beanName) {
+        if (bean instanceof WebSocketHandlerMapping mapping) {
+          mapping.setWebSocketUpgradeMatch(true);
+        }
+        return bean;
+      }
+    };
   }
 
   /** Tomcat's default text buffer is 8 KB: program output may be larger. */
@@ -57,8 +96,17 @@ class RunWebSocketConfig implements WebSocketConfigurer {
                 String.valueOf(RunHandler.MAX_MESSAGE_BYTES)));
   }
 
-  /** Copies the authenticated user and the snippet id into the session attributes. */
+  /**
+   * Copies the authenticated user, the snippet id and (test path) the test id into the session
+   * attributes.
+   */
   static final class IdentityInterceptor implements HandshakeInterceptor {
+
+    private final Pattern pathRegex;
+
+    IdentityInterceptor(Pattern pathRegex) {
+      this.pathRegex = pathRegex;
+    }
 
     @Override
     public boolean beforeHandshake(
@@ -74,12 +122,16 @@ class RunWebSocketConfig implements WebSocketConfigurer {
           && !auth.getName().isBlank()) {
         attributes.put(ATTR_USER, auth.getName());
       }
-      Matcher matcher = PATH_REGEX.matcher(request.getURI().getPath());
+      Matcher matcher = pathRegex.matcher(request.getURI().getPath());
       if (matcher.matches()) {
         try {
-          attributes.put(ATTR_SNIPPET, UUID.fromString(matcher.group(1)));
+          UUID snippetId = UUID.fromString(matcher.group(1));
+          if (matcher.groupCount() > 1) {
+            attributes.put(ATTR_TEST, UUID.fromString(matcher.group(2)));
+          }
+          attributes.put(ATTR_SNIPPET, snippetId);
         } catch (IllegalArgumentException e) {
-          // The handler closes with 1008 when the snippet id is missing.
+          // The handler closes with 1008 when an id is missing.
         }
       }
       return true;

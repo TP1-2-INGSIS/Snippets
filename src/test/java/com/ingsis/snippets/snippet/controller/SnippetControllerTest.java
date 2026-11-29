@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -91,6 +92,52 @@ class SnippetControllerTest {
   }
 
   @Test
+  void createWithoutOrBlankDescriptionIsBadRequestWithFieldDetail() throws Exception {
+    for (String body :
+        List.of(
+            "{\"name\":\"Hola\",\"language\":\"printscript\",\"version\":\"1.1\",\"content\":\"x\"}",
+            "{\"name\":\"Hola\",\"description\":\" \",\"language\":\"printscript\","
+                + "\"version\":\"1.1\",\"content\":\"x\"}")) {
+      mvc.perform(
+              post("/snippets")
+                  .header("X-User-Id", "user-ana")
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(body))
+          .andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.error").value("BAD_REQUEST"))
+          .andExpect(jsonPath("$.details[0].field").value("description"));
+    }
+  }
+
+  @Test
+  void uploadWithoutOrBlankDescriptionIsBadRequest() throws Exception {
+    var file = new MockMultipartFile("file", "hola.ps", "text/plain", "println(1);".getBytes());
+
+    mvc.perform(
+            multipart("/snippets/upload")
+                .file(file)
+                .param("name", "Hola")
+                .param("language", "printscript")
+                .param("version", "1.1")
+                .header("X-User-Id", "user-ana"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error").value("BAD_REQUEST"));
+
+    mvc.perform(
+            multipart("/snippets/upload")
+                .file(file)
+                .param("name", "Hola")
+                .param("description", "  ")
+                .param("language", "printscript")
+                .param("version", "1.1")
+                .header("X-User-Id", "user-ana"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error").value("BAD_REQUEST"))
+        .andExpect(jsonPath("$.details[0].field").value("description"));
+    verifyNoInteractions(service);
+  }
+
+  @Test
   void formatReturns200WithFormattedContent() throws Exception {
     given(service.format(any(CurrentUser.class), eq("printscript"), eq("1.1"), eq("println( 1 );")))
         .willReturn("println(1);");
@@ -152,6 +199,7 @@ class SnippetControllerTest {
             multipart("/snippets/upload")
                 .file(file)
                 .param("name", "Hola")
+                .param("description", "d")
                 .param("language", "printscript")
                 .param("version", "1.1")
                 .header("X-User-Id", "user-ana"))

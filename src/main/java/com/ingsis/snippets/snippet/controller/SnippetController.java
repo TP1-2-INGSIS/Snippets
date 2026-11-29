@@ -71,9 +71,12 @@ class SnippetController {
       CurrentUser user,
       @RequestParam MultipartFile file,
       @RequestParam String name,
-      @RequestParam(required = false) @Nullable String description,
+      @RequestParam String description,
       @RequestParam String language,
       @RequestParam String version) {
+    if (description.isBlank()) {
+      throw BadRequestException.invalidField("description", "must not be blank");
+    }
     return service.create(user, name, description, language, version, read(file));
   }
 

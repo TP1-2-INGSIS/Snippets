@@ -1,6 +1,7 @@
 package com.ingsis.snippets.tasks;
 
 import com.ingsis.snippets.snippet.model.Snippet;
+import com.ingsis.snippets.tests.model.SnippetTest;
 import java.util.List;
 import java.util.UUID;
 
@@ -35,6 +36,23 @@ public record TaskEvent(
         rules,
         List.of(),
         List.of(),
+        ContentHash.sha256(content));
+  }
+
+  /**
+   * Tarea TEST: corre {@code test} (inputs y outputs esperados) contra el contenido del snippet.
+   */
+  public static TaskEvent forTest(Snippet snippet, String content, SnippetTest test) {
+    return new TaskEvent(
+        UUID.randomUUID(),
+        snippet.getId(),
+        TaskType.TEST,
+        snippet.getLanguage(),
+        snippet.getVersion(),
+        content,
+        "{}",
+        List.copyOf(test.getInputs()),
+        List.copyOf(test.getExpectedOutputs()),
         ContentHash.sha256(content));
   }
 }

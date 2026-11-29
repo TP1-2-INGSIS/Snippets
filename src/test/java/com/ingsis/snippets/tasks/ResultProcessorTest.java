@@ -13,6 +13,9 @@ import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.snippet.repository.SnippetRepository;
 import com.ingsis.snippets.snippet.storage.SnippetStorage;
 import com.ingsis.snippets.tasks.TaskResultEvent.ResultError;
+import com.ingsis.snippets.tests.model.SnippetTest;
+import com.ingsis.snippets.tests.model.TestStatus;
+import com.ingsis.snippets.tests.repository.SnippetTestRepository;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -34,13 +37,15 @@ class ResultProcessorTest {
 
   @Mock private SnippetStorage storage;
 
+  @Mock private SnippetTestRepository testsRepo;
+
   private ResultProcessor processor;
 
   private Snippet snippet;
 
   @BeforeEach
   void setUp() {
-    processor = new ResultProcessor(snippets, storage);
+    processor = new ResultProcessor(snippets, storage, testsRepo);
     lenient().when(storage.get(ArgumentMatchers.any())).thenReturn("from-storage");
     snippet = new Snippet(UUID.randomUUID(), "n", null, "printscript", "1.1", "code", "ana");
     snippet.markLintPending(java.time.Instant.now(), 0, LINT_TASK);
@@ -63,6 +68,78 @@ class ResultProcessorTest {
         null,
         null,
         null);
+  }
+
+  private SnippetTest pendingTest(UUID taskId) {
+    SnippetTest test =
+        new SnippetTest(UUID.randomUUID(), snippet.getId(), "t", List.of(), List.of("a"));
+    test.markPending(java.time.Instant.now(), 0, taskId);
+    given(testsRepo.findByTaskId(taskId)).willReturn(Optional.of(test));
+    return test;
+  }
+
+  private TaskResultEvent testResult(
+      UUID taskId, ResultStatus status, Boolean passed, String hash) {
+    return new TaskResultEvent(
+        taskId,
+        snippet.getId(),
+        TaskType.TEST,
+        hash,
+        1,
+        status,
+        true,
+        null,
+        null,
+        null,
+        passed,
+        null);
+  }
+
+  @Test
+  void testResultPassedMarksThePendingTestPassed() {
+    UUID task = UUID.randomUUID();
+    SnippetTest test = pendingTest(task);
+
+    assertThat(
+            processor.apply(
+                testResult(task, ResultStatus.OK, true, ContentHash.sha256("from-storage"))))
+        .isTrue();
+
+    assertThat(test.getLastStatus()).isEqualTo(TestStatus.PASSED);
+    verify(testsRepo).save(test);
+  }
+
+  @Test
+  void testResultNotPassedOrNotOkMarksTheTestFailed() {
+    UUID task = UUID.randomUUID();
+    SnippetTest test = pendingTest(task);
+    String hash = ContentHash.sha256("from-storage");
+
+    processor.apply(testResult(task, ResultStatus.OK, false, hash));
+    assertThat(test.getLastStatus()).isEqualTo(TestStatus.FAILED);
+
+    test.markPending(java.time.Instant.now(), 0, task);
+    processor.apply(testResult(task, ResultStatus.INVALID_SOURCE, true, hash));
+    assertThat(test.getLastStatus()).isEqualTo(TestStatus.FAILED);
+
+    test.markPending(java.time.Instant.now(), 0, task);
+    processor.apply(testResult(task, ResultStatus.OK, null, hash));
+    assertThat(test.getLastStatus()).isEqualTo(TestStatus.FAILED);
+  }
+
+  @Test
+  void testResultForAReplacedTaskOrOldContentIsIgnored() {
+    UUID unknown = UUID.randomUUID();
+    given(testsRepo.findByTaskId(unknown)).willReturn(Optional.empty());
+
+    assertThat(
+            processor.apply(
+                testResult(unknown, ResultStatus.OK, true, ContentHash.sha256("from-storage"))))
+        .isFalse();
+    assertThat(
+            processor.apply(testResult(unknown, ResultStatus.OK, true, ContentHash.sha256("old"))))
+        .isFalse();
+    verify(testsRepo, org.mockito.Mockito.never()).save(any());
   }
 
   @Test

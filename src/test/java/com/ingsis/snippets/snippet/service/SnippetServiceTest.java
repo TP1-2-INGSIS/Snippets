@@ -192,6 +192,31 @@ class SnippetServiceTest {
   }
 
   @Test
+  void updateWithBlankDescriptionIsRejected() {
+    UUID id = UUID.randomUUID();
+    given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
+    given(snippets.findById(id)).willReturn(Optional.of(snippet(id)));
+
+    assertThatThrownBy(
+            () -> service.update(ana, id, new UpdateSnippetRequest(null, "  ", null, null, null)))
+        .isInstanceOf(com.ingsis.snippets.common.error.BadRequestException.class);
+    verify(snippets, never()).save(any());
+  }
+
+  @Test
+  void updateWithDescriptionOnlyChangesIt() {
+    UUID id = UUID.randomUUID();
+    Snippet existing = snippet(id);
+    given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
+    given(snippets.findById(id)).willReturn(Optional.of(existing));
+    given(snippets.save(any(Snippet.class))).willAnswer(i -> i.getArgument(0));
+
+    service.update(ana, id, new UpdateSnippetRequest(null, "new description", null, null, null));
+
+    assertThat(existing.getDescription()).isEqualTo("new description");
+  }
+
+  @Test
   void updateContentRevalidatesRelintsAndPublishesEvent() {
     UUID id = UUID.randomUUID();
     given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);

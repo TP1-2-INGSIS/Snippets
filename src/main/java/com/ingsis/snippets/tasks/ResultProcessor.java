@@ -6,6 +6,9 @@ import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.snippet.model.SourceViolation;
 import com.ingsis.snippets.snippet.repository.SnippetRepository;
 import com.ingsis.snippets.snippet.storage.SnippetStorage;
+import com.ingsis.snippets.tests.model.SnippetTest;
+import com.ingsis.snippets.tests.model.TestStatus;
+import com.ingsis.snippets.tests.repository.SnippetTestRepository;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -26,9 +29,13 @@ public class ResultProcessor {
 
   private final SnippetStorage storage;
 
-  public ResultProcessor(SnippetRepository snippets, SnippetStorage storage) {
+  private final SnippetTestRepository tests;
+
+  public ResultProcessor(
+      SnippetRepository snippets, SnippetStorage storage, SnippetTestRepository tests) {
     this.snippets = snippets;
     this.storage = storage;
+    this.tests = tests;
   }
 
   /**
@@ -44,6 +51,9 @@ public class ResultProcessor {
     if (isStale(snippet, storage.get(snippet.getId()), result)) {
       log.debug("Stale result {} for snippet {}; ignoring", result.taskId(), snippet.getId());
       return false;
+    }
+    if (result.type() == TaskType.TEST) {
+      return applyTest(result);
     }
     switch (result.type()) {
       case LINT -> applyLint(snippet, result);
@@ -72,6 +82,24 @@ public class ResultProcessor {
           default -> null;
         };
     return current != null && !current.equals(result.taskId());
+  }
+
+  /**
+   * El resultado de un test automático (US 16): PASSED si Language dice {@code passed} y la tarea
+   * se procesó; FAILED en cualquier otro caso. Si el test ya no existe o lo reemplazó otra tarea
+   * (otro cambio de contenido, un re-encolado), el resultado es viejo y se ignora.
+   */
+  private boolean applyTest(TaskResultEvent result) {
+    SnippetTest test = tests.findByTaskId(result.taskId()).orElse(null);
+    if (test == null) {
+      log.debug("Result {} for an unknown test; ignoring", result.taskId());
+      return false;
+    }
+    boolean passed =
+        result.effectiveStatus() == ResultStatus.OK && Boolean.TRUE.equals(result.passed());
+    test.recordRun(passed ? TestStatus.PASSED : TestStatus.FAILED);
+    tests.save(test);
+    return true;
   }
 
   private static void applyLint(Snippet snippet, TaskResultEvent result) {

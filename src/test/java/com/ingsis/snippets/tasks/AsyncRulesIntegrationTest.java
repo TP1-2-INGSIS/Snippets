@@ -20,6 +20,10 @@ import com.ingsis.snippets.snippet.model.FormatStatus;
 import com.ingsis.snippets.snippet.model.LintStatus;
 import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.snippet.repository.SnippetRepository;
+import com.ingsis.snippets.tests.model.SnippetTest;
+import com.ingsis.snippets.tests.model.TestStatus;
+import com.ingsis.snippets.tests.repository.SnippetTestRepository;
+import com.ingsis.snippets.tests.service.SnippetTestService;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -93,6 +97,10 @@ class AsyncRulesIntegrationTest {
   @Autowired private ResultsConsumer consumer;
 
   @Autowired private TaskReaper reaper;
+
+  @Autowired private SnippetTestService testService;
+
+  @Autowired private SnippetTestRepository testRepo;
 
   @BeforeEach
   void reset() {
@@ -340,6 +348,76 @@ class AsyncRulesIntegrationTest {
 
     await(() -> reload(s).getLintStatus() == LintStatus.COMPLIANT);
     await(() -> pendingEntries() == 0);
+  }
+
+  private SnippetTest saveTest(Snippet snippet) {
+    return testRepo.save(
+        new SnippetTest(
+            UUID.randomUUID(), snippet.getId(), "t", List.of("Ana"), List.of("Hola Ana")));
+  }
+
+  private void sendTestResult(Snippet snippet, UUID taskId, String status, Boolean passed) {
+    String json =
+        "{\"taskId\":\"%s\",\"snippetId\":\"%s\",\"type\":\"TEST\",\"contentHash\":\"%s\",\"attempts\":1,\"status\":\"%s\",\"success\":%s,\"errors\":[],\"outputs\":[\"Hola Ana\"],\"passed\":%s}"
+            .formatted(taskId, snippet.getId(), hash(snippet), status, status.equals("OK"), passed);
+    redis
+        .opsForStream()
+        .add(StreamRecords.string(Map.of("data", json)).withStreamKey(props.resultsStream()));
+  }
+
+  @Test
+  void contentChangeMarksTestsPendingPublishesTestTasksAndWorkerResultsSettleThem()
+      throws Exception {
+    Snippet s = save("printscript");
+    SnippetTest passing = saveTest(s);
+    SnippetTest failing = saveTest(s);
+
+    assertThat(testService.enqueueAll(s.getId())).isEqualTo(2);
+
+    assertThat(testRepo.findById(passing.getId()).orElseThrow().getLastStatus())
+        .isEqualTo(TestStatus.PENDING);
+    List<JsonNode> published = tasks();
+    assertThat(published).hasSize(2);
+    assertThat(published.get(0).get("type").asString()).isEqualTo("TEST");
+    assertThat(published.get(0).get("inputs").get(0).asString()).isEqualTo("Ana");
+    assertThat(published.get(0).get("expectedOutputs").get(0).asString()).isEqualTo("Hola Ana");
+
+    UUID passingTask = testRepo.findById(passing.getId()).orElseThrow().getTaskId();
+    UUID failingTask = testRepo.findById(failing.getId()).orElseThrow().getTaskId();
+    sendTestResult(s, passingTask, "OK", true);
+    sendTestResult(s, failingTask, "OK", false);
+
+    await(() ->
+        testRepo.findById(passing.getId()).orElseThrow().getLastStatus() == TestStatus.PASSED
+            && testRepo.findById(failing.getId()).orElseThrow().getLastStatus()
+                == TestStatus.FAILED);
+    await(() -> pendingEntries() == 0);
+  }
+
+  @Test
+  void reaperRequeuesStalePendingTestsAndEventuallyFailsThem() throws Exception {
+    Snippet s = save("printscript");
+    // A new snippet is lint PENDING without a request date, which the snippet reaper requeues too.
+    s.setLintStatus(LintStatus.COMPLIANT);
+    snippets.save(s);
+    SnippetTest t = saveTest(s);
+    t.markPending(Instant.now().minus(Duration.ofHours(1)), 0, UUID.randomUUID());
+    testRepo.save(t);
+    Instant later = Instant.now().plus(Duration.ofHours(1));
+
+    assertThat(reaper.reap(Instant.now().minus(Duration.ofHours(2)))).isZero();
+    assertThat(reaper.reap(later)).isEqualTo(1);
+    assertThat(tasks()).hasSize(1);
+    assertThat(tasks().get(0).get("type").asString()).isEqualTo("TEST");
+    assertThat(testRepo.findById(t.getId()).orElseThrow().getAttempts()).isEqualTo(1);
+
+    Instant muchLater = later.plus(Duration.ofHours(1));
+    assertThat(reaper.reap(muchLater)).isEqualTo(1);
+    assertThat(reaper.reap(muchLater.plus(Duration.ofHours(1)))).isEqualTo(1);
+    assertThat(reaper.reap(muchLater.plus(Duration.ofHours(2)))).isZero();
+
+    assertThat(testRepo.findById(t.getId()).orElseThrow().getLastStatus())
+        .isEqualTo(TestStatus.FAILED);
   }
 
   @Test

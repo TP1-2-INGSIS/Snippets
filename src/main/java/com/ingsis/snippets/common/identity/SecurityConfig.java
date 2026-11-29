@@ -54,8 +54,11 @@ class SecurityConfig {
 
   static final String USER_HEADER = "X-User-Id";
 
-  /** The interactive execution WebSocket: browsers can't set headers, so it takes query params. */
-  private static final Pattern RUN_PATH = Pattern.compile("^/snippets/[^/]+/run$");
+  /**
+   * The execution WebSockets (interactive run and test run): browsers can't set headers, so they
+   * take query params.
+   */
+  private static final Pattern RUN_PATH = Pattern.compile("^/snippets/[^/]+(?:/tests/[^/]+)?/run$");
 
   private final String issuerUri;
   private final String audience;
