@@ -58,14 +58,40 @@ cobertura ≥ 80 % (JaCoCo). Requiere Docker para los tests de repositorio.
 | `SERVICES_CONNECT_TIMEOUT` | `2s` | Timeout de conexión a los otros servicios |
 | `SERVICES_READ_TIMEOUT` | `10s` | Timeout de lectura (debe superar los 5 s de ejecución de Language) |
 | `RUN_IDLE_TIMEOUT` | `6m` | Inactividad máxima del relay WebSocket de ejecución |
+| `DB_INIT_FAIL_TIMEOUT_MS` | `60000` | Hikari `initialization-fail-timeout`: cuánto espera el arranque a que Postgres acepte conexiones antes de abortar (`-1` = espera indefinida, `0` = falla enseguida) |
+| `FLYWAY_CONNECT_RETRIES` | `10` | Reintentos de Flyway al conectarse a la base durante el arranque |
+| `FLYWAY_CONNECT_RETRIES_INTERVAL` | `3s` | Espera entre reintentos de conexión de Flyway |
 
 Con `SNIPPET_STORAGE=assets` el contenido se guarda en `/v1/assets/{snippetId}` y la columna `content`
 queda en `NULL` (Snippets conserva solo la metadata). Las filas viejas se migran al arrancar o, si
 no, al leerlas (si Assets responde 404 y la columna tiene texto, se sirve y se sube en el momento).
 Volver a `database` después de migrar requiere devolver el contenido a la columna: no es automático.
 
+Si Assets responde `409 Conflict` a un `POST` (el `snippetId` ya existe: migración concurrente de
+otra instancia o un huérfano de un intento anterior), Snippets lo toma como "ya subido" y hace `PUT`
+con el contenido que tiene (en la migración la columna `content` es la fuente de verdad) y recién
+después limpia la columna. Un 409 ya no cuenta como fallo.
+
+### Arranque resiliente
+
+Mientras Postgres u otros servicios todavía levantan, el servicio espera en vez de morir: Hikari
+espera hasta `DB_INIT_FAIL_TIMEOUT_MS` a la primera conexión y Flyway reintenta
+(`FLYWAY_CONNECT_RETRIES` x `FLYWAY_CONNECT_RETRIES_INTERVAL`). Los reintentos están acotados: una
+base mal configurada sigue abortando el arranque (con el error real) al agotarse. Lo demás ya no
+mata el arranque: el consumidor de Redis reintenta cada ciclo (crea el grupo con `MKSTREAM`), el
+`EngineVersionWatcher` registra un warning y reintenta en el siguiente tick, y la migración a
+Assets corre en segundo plano.
+
 Las extensiones de archivo para la descarga se configuran en `application.yml`
 (`download.extensions`, con `download.fallback`).
+
+## Request id (`X-Request-ID`)
+
+nginx manda `X-Request-ID` en cada request. Snippets lo lee (si falta o no es `[A-Za-z0-9._-]{1,128}`
+genera un UUID), lo pone en el MDC como `requestId` (aparece en cada línea de log: `%5p [%X{requestId:-}]`),
+lo devuelve en el header de la respuesta y lo reenvía en todas las llamadas salientes a Language,
+Permissions y Assets, y en el handshake WebSocket hacia Language (`/run` y `/tests/{id}/run`). No viaja
+en las tareas de Redis (`TaskEvent` es contrato con Language; los hilos de Redis no tienen request).
 
 ## Autenticación
 

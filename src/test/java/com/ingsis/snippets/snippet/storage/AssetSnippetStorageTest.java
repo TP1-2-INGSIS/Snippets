@@ -220,6 +220,38 @@ class AssetSnippetStorageTest {
   }
 
   @Test
+  void createTreatsAConflictAsAlreadyUploadedAndPutsTheContent() {
+    ASSETS.stubFor(post(urlEqualTo(path)).willReturn(aResponse().withStatus(409)));
+    ASSETS.stubFor(put(urlEqualTo(path)).willReturn(aResponse().withStatus(200)));
+
+    storage.create(id, "mine");
+
+    ASSETS.verify(putRequestedFor(urlEqualTo(path)).withRequestBody(equalTo("mine")));
+  }
+
+  @Test
+  void createConflictFollowedByAFailingPutIsADownstreamError() {
+    ASSETS.stubFor(post(urlEqualTo(path)).willReturn(aResponse().withStatus(409)));
+    ASSETS.stubFor(put(urlEqualTo(path)).willReturn(aResponse().withStatus(500)));
+
+    assertThatThrownBy(() -> storage.create(id, "mine")).isInstanceOf(DownstreamException.class);
+  }
+
+  @Test
+  void migrateOnConflictPutsTheColumnContentAndClearsIt() {
+    ASSETS.stubFor(get(urlEqualTo(path)).willReturn(aResponse().withStatus(404)));
+    ASSETS.stubFor(post(urlEqualTo(path)).willReturn(aResponse().withStatus(409)));
+    ASSETS.stubFor(put(urlEqualTo(path)).willReturn(aResponse().withStatus(200)));
+    Snippet legacy = row("column");
+    given(snippets.findById(id)).willReturn(Optional.of(legacy));
+
+    assertThat(storage.migrate(id)).isTrue();
+
+    ASSETS.verify(putRequestedFor(urlEqualTo(path)).withRequestBody(equalTo("column")));
+    assertThat(legacy.getContent()).isNull();
+  }
+
+  @Test
   void migrateDoesNotOverwriteWhatAssetsAlreadyHas() {
     ASSETS.stubFor(get(urlEqualTo(path)).willReturn(aResponse().withStatus(200).withBody("newer")));
     Snippet legacy = row("stale");

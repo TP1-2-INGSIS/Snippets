@@ -4,6 +4,7 @@ import com.ingsis.snippets.clients.ServicesProperties;
 import com.ingsis.snippets.clients.permission.PermissionAction;
 import com.ingsis.snippets.clients.permission.PermissionCheck;
 import com.ingsis.snippets.clients.permission.PermissionClient;
+import com.ingsis.snippets.common.requestid.RequestId;
 import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.snippet.repository.SnippetRepository;
 import com.ingsis.snippets.snippet.storage.SnippetStorage;
@@ -27,6 +28,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketHttpHeaders;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
@@ -118,20 +120,29 @@ class RunHandler extends TextWebSocketHandler {
         return;
       }
       snippet = found.get();
-      connectToLanguage(relay, snippet, storage.get(id));
+      connectToLanguage(relay, snippet, storage.get(id), requestId(raw));
     } catch (RuntimeException e) {
       LOG.warn("Run relay for snippet {} failed: {}", id, e.toString());
       relay.fail("Execution service unavailable");
     }
   }
 
-  private void connectToLanguage(Relay relay, Snippet snippet, String content) {
+  private static String requestId(WebSocketSession raw) {
+    Object id = raw.getAttributes().get(RunWebSocketConfig.ATTR_REQUEST_ID);
+    return id instanceof String s ? s : null;
+  }
+
+  private void connectToLanguage(Relay relay, Snippet snippet, String content, String requestId) {
+    WebSocketHttpHeaders headers = new WebSocketHttpHeaders();
+    if (requestId != null) {
+      headers.add(RequestId.HEADER, requestId);
+    }
     URI uri = languageUri(snippet.getLanguage());
     WebSocketSession lang;
     try {
       lang =
           client
-              .execute(new LanguageHandler(relay), uri.toString())
+              .execute(new LanguageHandler(relay), headers, uri)
               .get(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();

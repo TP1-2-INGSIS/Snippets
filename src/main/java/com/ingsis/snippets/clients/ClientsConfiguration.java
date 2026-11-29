@@ -4,6 +4,7 @@ import com.ingsis.snippets.clients.language.LanguageClient;
 import com.ingsis.snippets.clients.language.RestLanguageClient;
 import com.ingsis.snippets.clients.permission.PermissionClient;
 import com.ingsis.snippets.clients.permission.RestPermissionClient;
+import com.ingsis.snippets.common.requestid.RequestIdInterceptor;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -32,6 +33,11 @@ public class ClientsConfiguration {
     SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
     requestFactory.setConnectTimeout(properties.connectTimeout());
     requestFactory.setReadTimeout(properties.readTimeout());
-    return builder.clone().baseUrl(endpoint.url()).requestFactory(requestFactory).build();
+    return builder
+        .clone()
+        .baseUrl(endpoint.url())
+        .requestFactory(requestFactory)
+        .requestInterceptor(new RequestIdInterceptor())
+        .build();
   }
 }
