@@ -147,12 +147,32 @@ class RunRelayIntegrationTest {
   }
 
   private Client connect(String pathAndQuery) throws Exception {
+    return connect(pathAndQuery, new org.springframework.web.socket.WebSocketHttpHeaders());
+  }
+
+  private Client connect(String pathAndQuery, org.springframework.web.socket.WebSocketHttpHeaders h)
+      throws Exception {
     Client client = new Client();
     client.session =
         new StandardWebSocketClient()
-            .execute(client, "ws://localhost:" + PORT + pathAndQuery)
+            .execute(client, h, java.net.URI.create("ws://localhost:" + PORT + pathAndQuery))
             .get(5, TimeUnit.SECONDS);
     return client;
+  }
+
+  @Test
+  void forwardsTheRequestIdOnTheUpstreamHandshake() throws Exception {
+    UUID id = snippet("printscript");
+    allow("user-ana", id);
+    org.springframework.web.socket.WebSocketHttpHeaders headers =
+        new org.springframework.web.socket.WebSocketHttpHeaders();
+    headers.add("X-Request-ID", "ws-req-42");
+
+    Client ui = connect("/snippets/" + id + "/run?userId=user-ana", headers);
+    assertThat(ui.next()).contains("hello");
+    ui.session.close();
+
+    assertThat(FakeLanguage.REQUEST_IDS).contains("ws-req-42");
   }
 
   @Test
@@ -385,6 +405,8 @@ class RunRelayIntegrationTest {
     }
 
     /** The language "down" refuses the handshake: Language is unreachable. */
+    static final List<String> REQUEST_IDS = new CopyOnWriteArrayList<>();
+
     static final class Refuse implements HandshakeInterceptor {
       @Override
       public boolean beforeHandshake(
@@ -392,6 +414,7 @@ class RunRelayIntegrationTest {
           ServerHttpResponse response,
           WebSocketHandler handler,
           Map<String, Object> attributes) {
+        REQUEST_IDS.add(String.valueOf(request.getHeaders().getFirst("X-Request-ID")));
         if (request.getURI().getPath().contains("/down/")) {
           ((ServletServerHttpResponse) response).getServletResponse().setStatus(503);
           return false;

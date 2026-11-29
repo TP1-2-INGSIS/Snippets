@@ -5,6 +5,7 @@ import com.ingsis.snippets.clients.language.SourceError;
 import com.ingsis.snippets.clients.permission.PermissionAction;
 import com.ingsis.snippets.clients.permission.PermissionCheck;
 import com.ingsis.snippets.clients.permission.PermissionClient;
+import com.ingsis.snippets.common.requestid.RequestId;
 import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.snippet.repository.SnippetRepository;
 import com.ingsis.snippets.snippet.storage.SnippetStorage;
@@ -35,6 +36,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketHttpHeaders;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
@@ -146,20 +148,30 @@ class TestRunHandler extends TextWebSocketHandler {
         return;
       }
       execution.begin(test.get());
-      connectToLanguage(execution, snippet.get(), storage.get(sid));
+      connectToLanguage(execution, snippet.get(), storage.get(sid), requestId(raw));
     } catch (RuntimeException e) {
       LOG.warn("Test run for snippet {} failed: {}", sid, e.toString());
       execution.fail("Execution service unavailable", CloseStatus.SERVER_ERROR);
     }
   }
 
-  private void connectToLanguage(Execution execution, Snippet snippet, String content) {
+  private static String requestId(WebSocketSession raw) {
+    Object id = raw.getAttributes().get(RunWebSocketConfig.ATTR_REQUEST_ID);
+    return id instanceof String s ? s : null;
+  }
+
+  private void connectToLanguage(
+      Execution execution, Snippet snippet, String content, String requestId) {
+    WebSocketHttpHeaders headers = new WebSocketHttpHeaders();
+    if (requestId != null) {
+      headers.add(RequestId.HEADER, requestId);
+    }
     URI uri = languageUri(snippet.getLanguage());
     WebSocketSession lang;
     try {
       lang =
           client
-              .execute(new LanguageHandler(execution), uri.toString())
+              .execute(new LanguageHandler(execution), headers, uri)
               .get(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();

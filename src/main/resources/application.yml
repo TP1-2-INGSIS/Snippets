@@ -29,6 +29,10 @@ auth:
   jwks-uri: ${AUTH0_JWKS_URI:}
   header-identity-enabled: ${AUTH_HEADER_IDENTITY_ENABLED:false}
 
+logging:
+  pattern:
+    level: "%5p [%X{requestId:-}]"
+
 server:
   port: ${PORT:8080}
 

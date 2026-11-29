@@ -1,5 +1,6 @@
 package com.ingsis.snippets.run;
 
+import com.ingsis.snippets.common.requestid.RequestId;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -37,6 +38,7 @@ class RunWebSocketConfig implements WebSocketConfigurer {
   static final String ATTR_USER = "run.userId";
   static final String ATTR_SNIPPET = "run.snippetId";
   static final String ATTR_TEST = "run.testId";
+  static final String ATTR_REQUEST_ID = "run.requestId";
 
   private static final Pattern PATH_REGEX = Pattern.compile("^/snippets/([^/]+)/run$");
   private static final Pattern TEST_PATH_REGEX =
@@ -121,6 +123,10 @@ class RunWebSocketConfig implements WebSocketConfigurer {
           && auth.getName() != null
           && !auth.getName().isBlank()) {
         attributes.put(ATTR_USER, auth.getName());
+      }
+      String requestId = RequestId.current();
+      if (requestId != null) {
+        attributes.put(ATTR_REQUEST_ID, requestId);
       }
       Matcher matcher = pathRegex.matcher(request.getURI().getPath());
       if (matcher.matches()) {
