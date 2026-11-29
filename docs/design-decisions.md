@@ -107,9 +107,10 @@ Estados: **Decidida** (viene del spec o ya está acordada) · **Propuesta** (hay
 **Estado:** Decidida (spec §5 Tests)
 **Decisión:** Correr un test = `POST /languages/{lang}/test` con contenido, `inputs` y `expectedOutputs`. Este servicio **no compara outputs**: solo traduce `passed` a `PASSED`/`FAILED` y lo guarda en `last_status`.
 
-## D13 · US 16 sincrónica y sin afectar el update
-**Estado:** Decidida (spec §5 Tests)
-**Decisión:** Después de un `PUT` que cambia el contenido, se corren todos los tests del snippet uno por uno. Si un test falla, o falla la llamada, se registra el resultado y se sigue con el siguiente. La respuesta del `PUT` no depende de los tests.
+## D13 · US 16 asincrónica, observable y sin afectar el update
+**Estado:** Decidida (reemplaza la versión sincrónica)
+**Decisión:** Después de un `PUT` que cambia el contenido, el mismo `PUT` marca todos los tests del snippet `PENDING` (`last_status`, más `task_id`, `requested_at`, `attempts`, migración `V9`) y, tras el commit, publica una tarea `TEST` por test en el stream `tasks:printscript` (la misma tubería de D14). Language la procesa y `ResultsConsumer`/`ResultProcessor` aplica `PASSED` o `FAILED` buscando el test por `taskId`; se descartan resultados con `contentHash` o `taskId` viejos. Un test que falla no afecta a los demás ni al update. La UI hace polling de `GET /snippets/{id}/tests`.
+**Tolerancia a fallos:** el mismo reaper de D14 re-encola los tests `PENDING` hace más de `TASK_TIMEOUT` (hasta `max-requeues`; después `FAILED`), con `SKIP LOCKED`.
 
 ## D14 · Re-lint / re-format asíncronos con Redis Streams
 **Estado:** Decidida (spec §5 Reglas; reemplaza la versión sincrónica, SNIP-3)

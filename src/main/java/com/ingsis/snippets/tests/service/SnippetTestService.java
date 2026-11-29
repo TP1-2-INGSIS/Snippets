@@ -9,13 +9,20 @@ import com.ingsis.snippets.common.identity.CurrentUser;
 import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.snippet.repository.SnippetRepository;
 import com.ingsis.snippets.snippet.storage.SnippetStorage;
+import com.ingsis.snippets.tasks.TaskEvent;
+import com.ingsis.snippets.tasks.TaskPublisher;
+import com.ingsis.snippets.tasks.TasksProperties;
 import com.ingsis.snippets.tests.dto.TestRequest;
 import com.ingsis.snippets.tests.dto.TestRunResult;
 import com.ingsis.snippets.tests.dto.TestView;
 import com.ingsis.snippets.tests.model.SnippetTest;
 import com.ingsis.snippets.tests.model.TestStatus;
 import com.ingsis.snippets.tests.repository.SnippetTestRepository;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,17 +48,25 @@ public class SnippetTestService {
 
   private final SnippetStorage storage;
 
+  private final TaskPublisher publisher;
+
+  private final TasksProperties properties;
+
   public SnippetTestService(
       SnippetTestRepository tests,
       SnippetRepository snippets,
       AuthorizationService authorization,
       LanguageClient language,
-      SnippetStorage storage) {
+      SnippetStorage storage,
+      TaskPublisher publisher,
+      TasksProperties properties) {
     this.tests = tests;
     this.snippets = snippets;
     this.authorization = authorization;
     this.language = language;
     this.storage = storage;
+    this.publisher = publisher;
+    this.properties = properties;
   }
 
   @Transactional
@@ -111,43 +126,89 @@ public class SnippetTestService {
         testId, status, result.expectedOutputs(), result.actualOutputs(), result.error());
   }
 
+  /** Guarda el resultado de una corrida manual por WebSocket (US 9), en su propia transacción. */
+  @Transactional
+  public void recordRun(UUID testId, TestStatus status) {
+    tests
+        .findById(testId)
+        .ifPresent(test -> {
+          test.recordRun(status);
+          tests.save(test);
+        });
+  }
+
   /**
-   * Corre todos los tests de un snippet uno por uno (US 16, D13). Un fallo o una falla de Language
-   * no corta los demás. Pensado para el listener de cambio de contenido.
+   * Marca PENDING todos los tests del snippet y encola una tarea TEST por cada uno (US 16, D13).
+   * Corre dentro de la transacción del update: las tareas se publican después del commit. Si no se
+   * puede leer el contenido o armar una tarea, ese test queda FAILED y los demás siguen.
+   *
+   * @return cuántas tareas se encolaron
    */
   @Transactional
-  public void runAll(UUID snippetId) {
+  public int enqueueAll(UUID snippetId) {
     Snippet snippet = snippets.findById(snippetId).orElse(null);
-    if (snippet == null) {
-      return;
-    }
     List<SnippetTest> all = tests.findBySnippetId(snippetId);
-    if (all.isEmpty()) {
-      return;
+    if (snippet == null || all.isEmpty()) {
+      return 0;
     }
+    return enqueue(snippet, all, 0);
+  }
+
+  /**
+   * Reaper: re-encola los tests PENDING hace más de {@code tasks.timeout}, hasta {@code
+   * tasks.max-requeues} veces; después quedan FAILED, así ninguno queda PENDING para siempre.
+   *
+   * @return cuántas tareas se re-encolaron
+   */
+  @Transactional
+  public int requeueStalled(Instant now) {
+    List<SnippetTest> stalled =
+        tests.findStalled(TestStatus.PENDING, now.minus(properties.timeout()));
+    Map<UUID, List<SnippetTest>> bySnippet = new LinkedHashMap<>();
+    for (SnippetTest test : stalled) {
+      if (test.getAttempts() >= properties.maxRequeues()) {
+        log.warn("Giving up on test {} after {} requeues", test.getId(), test.getAttempts());
+        test.recordRun(TestStatus.FAILED);
+      } else {
+        bySnippet.computeIfAbsent(test.getSnippetId(), k -> new ArrayList<>()).add(test);
+      }
+    }
+    int queued = 0;
+    for (Map.Entry<UUID, List<SnippetTest>> entry : bySnippet.entrySet()) {
+      Snippet snippet = snippets.findById(entry.getKey()).orElse(null);
+      if (snippet == null) {
+        continue;
+      }
+      for (SnippetTest test : entry.getValue()) {
+        queued += enqueue(snippet, List.of(test), test.getAttempts() + 1);
+      }
+    }
+    return queued;
+  }
+
+  private int enqueue(Snippet snippet, List<SnippetTest> toRun, int attempts) {
     String content;
     try {
-      content = storage.get(snippetId);
+      content = storage.get(snippet.getId());
     } catch (RuntimeException ex) {
-      log.warn("Auto-run skipped for snippet {}: could not load its content", snippetId, ex);
-      return;
+      log.warn("Auto-run skipped for snippet {}: could not load its content", snippet.getId(), ex);
+      toRun.forEach(t -> t.recordRun(TestStatus.FAILED));
+      return 0;
     }
-    for (SnippetTest test : all) {
+    Instant now = Instant.now();
+    List<TaskEvent> events = new ArrayList<>();
+    for (SnippetTest test : toRun) {
       try {
-        TestResult result =
-            language.test(
-                snippet.getLanguage(),
-                content,
-                snippet.getVersion(),
-                test.getInputs(),
-                test.getExpectedOutputs());
-        test.recordRun(result.passed() ? TestStatus.PASSED : TestStatus.FAILED);
+        TaskEvent event = TaskEvent.forTest(snippet, content, test);
+        test.markPending(now, attempts, event.taskId());
+        events.add(event);
       } catch (RuntimeException ex) {
+        log.warn("Could not enqueue test {} of snippet {}", test.getId(), snippet.getId(), ex);
         test.recordRun(TestStatus.FAILED);
-        log.warn("Auto-run failed for test {} of snippet {}", test.getId(), snippetId, ex);
       }
-      tests.save(test);
     }
+    publisher.publishAfterCommit(events);
+    return events.size();
   }
 
   private Snippet requireSnippet(UUID snippetId) {

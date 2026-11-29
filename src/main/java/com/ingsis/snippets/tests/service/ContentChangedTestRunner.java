@@ -5,8 +5,9 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 /**
- * Corre todos los tests de un snippet después de que su contenido cambió (US 16, D13). Sincrónico y
- * tolerante a fallos; no afecta la respuesta del {@code PUT}.
+ * Cuando cambia el contenido de un snippet (US 16, D13) marca sus tests PENDING en la misma
+ * transacción del {@code PUT} y encola una tarea TEST por test, que se publica recién después del
+ * commit. El {@code PUT} no espera los resultados ni se ve afectado por ellos.
  */
 @Component
 class ContentChangedTestRunner {
@@ -19,6 +20,6 @@ class ContentChangedTestRunner {
 
   @EventListener
   void onContentChanged(SnippetContentChanged event) {
-    tests.runAll(event.snippetId());
+    tests.enqueueAll(event.snippetId());
   }
 }

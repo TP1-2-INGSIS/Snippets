@@ -43,6 +43,17 @@ public class SnippetTest {
   @Column(name = "last_run_at")
   private Instant lastRunAt;
 
+  @Nullable
+  @Column(name = "task_id")
+  private UUID taskId;
+
+  @Nullable
+  @Column(name = "requested_at")
+  private Instant requestedAt;
+
+  @Column(nullable = false)
+  private int attempts;
+
   protected SnippetTest() {
     // JPA
   }
@@ -99,5 +110,27 @@ public class SnippetTest {
   public void recordRun(TestStatus status) {
     this.lastStatus = status;
     this.lastRunAt = Instant.now();
+  }
+
+  /**
+   * Marca el test como PENDING por la tarea {@code taskId} (US 16); el reaper usa los otros dos.
+   */
+  public void markPending(Instant now, int attempts, UUID taskId) {
+    this.lastStatus = TestStatus.PENDING;
+    this.requestedAt = now;
+    this.attempts = attempts;
+    this.taskId = taskId;
+  }
+
+  public @Nullable UUID getTaskId() {
+    return taskId;
+  }
+
+  public @Nullable Instant getRequestedAt() {
+    return requestedAt;
+  }
+
+  public int getAttempts() {
+    return attempts;
   }
 }

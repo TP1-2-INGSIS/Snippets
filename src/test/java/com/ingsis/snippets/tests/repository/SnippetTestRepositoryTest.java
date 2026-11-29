@@ -48,6 +48,27 @@ class SnippetTestRepositoryTest {
   }
 
   @Test
+  void pendingStateIsPersistedAndFoundByTaskIdOrWhenStale() {
+    UUID snippetId = persistSnippet();
+    var test = new SnippetTest(UUID.randomUUID(), snippetId, "t", List.of(), List.of());
+    UUID task = UUID.randomUUID();
+    test.markPending(java.time.Instant.now().minusSeconds(600), 2, task);
+    tests.saveAndFlush(test);
+
+    var found = tests.findByTaskId(task).orElseThrow();
+    assertThat(found.getLastStatus()).isEqualTo(TestStatus.PENDING);
+    assertThat(found.getAttempts()).isEqualTo(2);
+    assertThat(found.getRequestedAt()).isNotNull();
+    assertThat(tests.findByTaskId(UUID.randomUUID())).isEmpty();
+    assertThat(tests.findStalled(TestStatus.PENDING, java.time.Instant.now()))
+        .extracting(SnippetTest::getId)
+        .contains(test.getId());
+    assertThat(tests.findStalled(TestStatus.PENDING, java.time.Instant.now().minusSeconds(3600)))
+        .extracting(SnippetTest::getId)
+        .doesNotContain(test.getId());
+  }
+
+  @Test
   void findByIdAndSnippetIdScopesToTheSnippet() {
     UUID snippetA = persistSnippet();
     UUID snippetB = persistSnippet();

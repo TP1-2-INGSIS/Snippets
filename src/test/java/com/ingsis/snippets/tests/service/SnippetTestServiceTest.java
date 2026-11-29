@@ -19,11 +19,17 @@ import com.ingsis.snippets.common.identity.CurrentUser;
 import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.snippet.repository.SnippetRepository;
 import com.ingsis.snippets.snippet.storage.SnippetStorage;
+import com.ingsis.snippets.tasks.TaskEvent;
+import com.ingsis.snippets.tasks.TaskPublisher;
+import com.ingsis.snippets.tasks.TaskType;
+import com.ingsis.snippets.tasks.TasksProperties;
 import com.ingsis.snippets.tests.dto.TestRequest;
 import com.ingsis.snippets.tests.dto.TestRunResult;
 import com.ingsis.snippets.tests.model.SnippetTest;
 import com.ingsis.snippets.tests.model.TestStatus;
 import com.ingsis.snippets.tests.repository.SnippetTestRepository;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -49,11 +55,29 @@ class SnippetTestServiceTest {
 
   @Mock private SnippetStorage storage;
 
+  @Mock private TaskPublisher publisher;
+
+  private final TasksProperties props =
+      new TasksProperties(
+          "tasks",
+          "results",
+          "g",
+          Duration.ofMinutes(5),
+          3,
+          false,
+          Duration.ofSeconds(1),
+          Duration.ofSeconds(1),
+          Duration.ofSeconds(1),
+          5,
+          Duration.ofSeconds(1));
+
   private SnippetTestService service;
 
   @BeforeEach
   void setUp() {
-    service = new SnippetTestService(testsRepo, snippets, authorization, language, storage);
+    service =
+        new SnippetTestService(
+            testsRepo, snippets, authorization, language, storage, publisher, props);
     lenient().when(storage.get(ArgumentMatchers.any())).thenReturn("from-storage");
   }
 
@@ -146,31 +170,111 @@ class SnippetTestServiceTest {
   }
 
   @Test
-  void runAllToleratesFailuresAndKeepsGoing() {
+  @SuppressWarnings("unchecked")
+  void enqueueAllMarksEveryTestPendingAndPublishesOneTaskEach() {
     UUID snippetId = UUID.randomUUID();
-    SnippetTest good = test(snippetId, UUID.randomUUID());
-    SnippetTest bad = test(snippetId, UUID.randomUUID());
+    SnippetTest one = test(snippetId, UUID.randomUUID());
+    SnippetTest two = test(snippetId, UUID.randomUUID());
     given(snippets.findById(snippetId)).willReturn(Optional.of(snippet(snippetId)));
-    given(testsRepo.findBySnippetId(snippetId)).willReturn(List.of(bad, good));
-    given(language.test(any(), any(), any(), any(), any()))
-        .willThrow(new DownstreamException("boom", null))
-        .willReturn(new TestResult(true, List.of("Hola Ana"), List.of("Hola Ana"), null));
+    given(testsRepo.findBySnippetId(snippetId)).willReturn(List.of(one, two));
 
-    service.runAll(snippetId);
+    assertThat(service.enqueueAll(snippetId)).isEqualTo(2);
 
-    assertThat(bad.getLastStatus()).isEqualTo(TestStatus.FAILED);
-    assertThat(good.getLastStatus()).isEqualTo(TestStatus.PASSED);
-    verify(testsRepo, org.mockito.Mockito.times(2)).save(any(SnippetTest.class));
+    assertThat(one.getLastStatus()).isEqualTo(TestStatus.PENDING);
+    assertThat(two.getLastStatus()).isEqualTo(TestStatus.PENDING);
+    assertThat(one.getTaskId()).isNotNull().isNotEqualTo(two.getTaskId());
+    org.mockito.ArgumentCaptor<List<TaskEvent>> events =
+        org.mockito.ArgumentCaptor.forClass(List.class);
+    verify(publisher).publishAfterCommit(events.capture());
+    assertThat(events.getValue()).hasSize(2);
+    TaskEvent event = events.getValue().get(0);
+    assertThat(event.type()).isEqualTo(TaskType.TEST);
+    assertThat(event.taskId()).isEqualTo(one.getTaskId());
+    assertThat(event.inputs()).containsExactly("Ana");
+    assertThat(event.expectedOutputs()).containsExactly("Hola Ana");
+    assertThat(event.content()).isEqualTo("from-storage");
+    verify(language, org.mockito.Mockito.never()).test(any(), any(), any(), any(), any());
   }
 
   @Test
-  void runAllOnMissingSnippetDoesNothing() {
+  void enqueueAllOnMissingSnippetOrWithoutTestsDoesNothing() {
     UUID snippetId = UUID.randomUUID();
     given(snippets.findById(snippetId)).willReturn(Optional.empty());
+    assertThat(service.enqueueAll(snippetId)).isZero();
 
-    service.runAll(snippetId);
+    UUID other = UUID.randomUUID();
+    given(snippets.findById(other)).willReturn(Optional.of(snippet(other)));
+    given(testsRepo.findBySnippetId(other)).willReturn(List.of());
+    assertThat(service.enqueueAll(other)).isZero();
 
-    verify(testsRepo, org.mockito.Mockito.never()).save(any());
+    verify(publisher, org.mockito.Mockito.never()).publishAfterCommit(any());
+  }
+
+  @Test
+  void enqueueAllFailsTheTestsWhenTheContentCannotBeLoaded() {
+    UUID snippetId = UUID.randomUUID();
+    SnippetTest t = test(snippetId, UUID.randomUUID());
+    given(snippets.findById(snippetId)).willReturn(Optional.of(snippet(snippetId)));
+    given(testsRepo.findBySnippetId(snippetId)).willReturn(List.of(t));
+    given(storage.get(snippetId)).willThrow(new DownstreamException("assets down", null));
+
+    assertThat(service.enqueueAll(snippetId)).isZero();
+
+    assertThat(t.getLastStatus()).isEqualTo(TestStatus.FAILED);
+    verify(publisher, org.mockito.Mockito.never()).publishAfterCommit(any());
+  }
+
+  @Test
+  void requeueStalledRepublishesWithANewTaskAndCountsAttempts() {
+    UUID snippetId = UUID.randomUUID();
+    SnippetTest t = test(snippetId, UUID.randomUUID());
+    UUID oldTask = UUID.randomUUID();
+    t.markPending(Instant.now().minusSeconds(3600), 1, oldTask);
+    Instant now = Instant.now();
+    given(testsRepo.findStalled(eq(TestStatus.PENDING), any())).willReturn(List.of(t));
+    given(snippets.findById(snippetId)).willReturn(Optional.of(snippet(snippetId)));
+
+    assertThat(service.requeueStalled(now)).isEqualTo(1);
+
+    assertThat(t.getLastStatus()).isEqualTo(TestStatus.PENDING);
+    assertThat(t.getAttempts()).isEqualTo(2);
+    assertThat(t.getTaskId()).isNotEqualTo(oldTask);
+    verify(publisher).publishAfterCommit(any());
+  }
+
+  @Test
+  void requeueStalledGivesUpAfterMaxRequeuesAndSkipsDeletedSnippets() {
+    UUID snippetId = UUID.randomUUID();
+    SnippetTest exhausted = test(snippetId, UUID.randomUUID());
+    exhausted.markPending(Instant.now().minusSeconds(3600), 3, UUID.randomUUID());
+    UUID gone = UUID.randomUUID();
+    SnippetTest orphan = test(gone, UUID.randomUUID());
+    orphan.markPending(Instant.now().minusSeconds(3600), 0, UUID.randomUUID());
+    given(testsRepo.findStalled(eq(TestStatus.PENDING), any()))
+        .willReturn(List.of(exhausted, orphan));
+    given(snippets.findById(gone)).willReturn(Optional.empty());
+
+    assertThat(service.requeueStalled(Instant.now())).isZero();
+
+    assertThat(exhausted.getLastStatus()).isEqualTo(TestStatus.FAILED);
+    verify(publisher, org.mockito.Mockito.never()).publishAfterCommit(any());
+  }
+
+  @Test
+  void recordRunPersistsTheStatusOfAnExistingTest() {
+    UUID snippetId = UUID.randomUUID();
+    UUID testId = UUID.randomUUID();
+    SnippetTest t = test(snippetId, testId);
+    given(testsRepo.findById(testId)).willReturn(Optional.of(t));
+
+    service.recordRun(testId, TestStatus.PASSED);
+
+    assertThat(t.getLastStatus()).isEqualTo(TestStatus.PASSED);
+    verify(testsRepo).save(t);
+
+    given(testsRepo.findById(testId)).willReturn(Optional.empty());
+    service.recordRun(testId, TestStatus.FAILED);
+    verify(testsRepo, org.mockito.Mockito.times(1)).save(any());
   }
 
   @Test
@@ -188,18 +292,5 @@ class SnippetTestServiceTest {
     service.run(ana, snippetId, testId);
 
     verify(language).test(eq("printscript"), eq("from-storage"), eq("1.1"), any(), any());
-  }
-
-  @Test
-  void runAllSkipsWhenTheContentCannotBeLoaded() {
-    UUID snippetId = UUID.randomUUID();
-    given(snippets.findById(snippetId)).willReturn(Optional.of(snippet(snippetId)));
-    given(testsRepo.findBySnippetId(snippetId))
-        .willReturn(List.of(test(snippetId, UUID.randomUUID())));
-    given(storage.get(snippetId)).willThrow(new DownstreamException("assets down", null));
-
-    service.runAll(snippetId);
-
-    verify(language, org.mockito.Mockito.never()).test(any(), any(), any(), any(), any());
   }
 }
