@@ -18,7 +18,9 @@ import org.springframework.web.client.RestClient;
 
 /**
  * Modo {@code assets} (D3): el contenido vive en el Assets service, {@code /v1/assets/{snippetId}}
- * (POST crea, PUT reemplaza, GET lee, DELETE borra). Los errores de Assets siguen la convención de
+ * (POST crea y responde 409 si ya existe, PUT reemplaza, GET lee, DELETE borra). Un 409 al crear
+ * (migración concurrente de otra instancia o huérfano de un intento anterior) se trata como "ya
+ * subido": se hace PUT con el contenido que tenemos. Los errores de Assets siguen la convención de
  * downstream (D11): todo fallo es un {@link DownstreamException}.
  *
  * <p>Compatibilidad con filas viejas: si un GET da 404 pero la columna {@code content} todavía
@@ -131,19 +133,40 @@ public class AssetSnippetStorage implements SnippetStorage {
         error -> null);
   }
 
+  private void put(UUID snippetId, byte[] bytes) {
+    client
+        .put()
+        .uri("/v1/assets/{id}", snippetId)
+        .contentType(TEXT)
+        .body(bytes)
+        .retrieve()
+        .toBodilessEntity();
+  }
+
   private void upload(UUID snippetId, String content, boolean create) {
     DownstreamCalls.call(
         SERVICE,
         () -> {
-          RestClient.RequestBodySpec request =
-              create
-                  ? client.post().uri("/v1/assets/{id}", snippetId)
-                  : client.put().uri("/v1/assets/{id}", snippetId);
-          request
-              .contentType(TEXT)
-              .body(content.getBytes(StandardCharsets.UTF_8))
-              .retrieve()
-              .toBodilessEntity();
+          byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+          if (!create) {
+            put(snippetId, bytes);
+            return Boolean.TRUE;
+          }
+          try {
+            client
+                .post()
+                .uri("/v1/assets/{id}", snippetId)
+                .contentType(TEXT)
+                .body(bytes)
+                .retrieve()
+                .toBodilessEntity();
+          } catch (HttpClientErrorException.Conflict conflict) {
+            // Assets already has a record for this id (a concurrent migration on another
+            // instance, or an orphan from an earlier attempt). What we hold is the source of
+            // truth, so overwrite it instead of failing.
+            log.info("Assets already had snippet {}; replacing its content with PUT", snippetId);
+            put(snippetId, bytes);
+          }
           return Boolean.TRUE;
         },
         error -> null);
