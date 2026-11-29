@@ -5,6 +5,9 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/snippets}
     username: ${DB_USER:snippets}
     password: ${DB_PASSWORD:snippets}
+    hikari:
+      # Wait (up to this many ms) for Postgres at boot instead of failing on the first attempt.
+      initialization-fail-timeout: ${DB_INIT_FAIL_TIMEOUT_MS:60000}
   data:
     redis:
       url: ${REDIS_URL:redis://localhost:6379}
@@ -14,6 +17,9 @@ spring:
       ddl-auto: validate
   flyway:
     locations: classpath:db/migration
+    # Bounded retries while the database is still starting (each attempt waits the interval).
+    connect-retries: ${FLYWAY_CONNECT_RETRIES:10}
+    connect-retries-interval: ${FLYWAY_CONNECT_RETRIES_INTERVAL:3s}
 
 # D02: identity. Auth0 access tokens are validated when AUTH0_* are set; X-User-Id is only
 # accepted when AUTH_HEADER_IDENTITY_ENABLED=true (tests, local, e2e).
