@@ -85,3 +85,9 @@ tasks:
 engine:
   check-interval: ${ENGINE_CHECK_INTERVAL:10m}
   page-size: 500
+
+# Redis saturation (evento custom RedisSaturation de New Relic). Ver README.
+redis:
+  metrics:
+    enabled: ${REDIS_METRICS_ENABLED:true}
+    interval: ${REDIS_METRICS_INTERVAL:30s}

@@ -52,6 +52,8 @@ cobertura ≥ 80 % (JaCoCo). Requiere Docker para los tests de repositorio.
 | `REDIS_RESULTS_GROUP` | `snippet-service` | Consumer group de los resultados |
 | `TASK_TIMEOUT` | `5m` | Tiempo antes de que el reaper re-encole un snippet `PENDING` (máx. 3 veces, luego `FAILED`) |
 | `TASK_REAPER_INTERVAL` | `60s` | Cada cuánto corre el reaper |
+| `REDIS_METRICS_ENABLED` | `true` | Activa `RedisSaturationReporter` (evento custom `RedisSaturation`); `false` lo desactiva |
+| `REDIS_METRICS_INTERVAL` | `30s` | Cada cuánto se reporta el evento `RedisSaturation` |
 | `TASK_RETRY_BACKOFF` | `2s` | Espera (multiplicada por el nº de fallos) antes de reintentar un resultado que falló al aplicarse |
 | `ENGINE_CHECK_INTERVAL` | `10m` | Cada cuánto se consulta `GET /languages` para detectar una `engineVersion` nueva (también al arrancar). Si cambió, o el lenguaje es nuevo, se re-encola el lint de todos sus snippets |
 | `TASKS_CONSUMER_ENABLED` | `true` | Apaga el consumidor de resultados (útil en tests o réplicas sin consumidor) |
@@ -213,6 +215,25 @@ fila (lenguaje visto por primera vez), encola un LINT por snippet con las reglas
 mismo pipeline asíncrono de las reglas (pasan a `PENDING`; un código inválido termina en `FAILED`
 con las violaciones de sintaxis) y guarda la versión nueva. Si Language no responde, reintenta en el
 próximo tick.
+
+### Métricas de saturación de Redis
+
+`RedisSaturationReporter` registra, cada `REDIS_METRICS_INTERVAL` y si `REDIS_METRICS_ENABLED=true`,
+un evento custom de New Relic (`NewRelic.getAgent().getInsights().recordCustomEvent`; sin el agente
+adjunto las llamadas no hacen nada). Nunca lanza: si Redis falla loguea WARN una vez por racha de
+fallos y sigue en el próximo tick. Un stream o grupo inexistente cuenta como 0.
+
+Evento `RedisSaturation`:
+
+| Atributo | Tipo | Descripción |
+|---|---|---|
+| `usedMemoryBytes` | long | `used_memory` de `INFO memory` |
+| `maxMemoryBytes` | long | `maxmemory` (0 = sin límite) |
+| `memoryUsedRatio` | double 0..1 | `used / max`; se omite si `maxmemory` es 0 |
+| `tasksStreamLength` | long | `XLEN` del stream de tareas (`REDIS_STREAM_TASKS`) |
+| `resultsStreamLength` | long | `XLEN` del stream de resultados (`REDIS_STREAM_RESULTS`) |
+| `tasksPending` | long | pendientes (XPENDING) del grupo `language-workers` en el stream de tareas |
+| `resultsPending` | long | pendientes del grupo `REDIS_RESULTS_GROUP` en el stream de resultados |
 
 ## Códigos de error
 
