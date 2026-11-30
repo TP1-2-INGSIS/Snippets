@@ -8,16 +8,21 @@ import org.springframework.web.client.RestClient;
 /** Builds the real clients, through their real configuration, against a local URL. */
 public final class WireMockClients {
 
+  /** Test value sent as X-Internal-Token by the clients built here. */
+  public static final String INTERNAL_TOKEN = "test-internal-token-0123456789abcdef";
+
+  private static final InternalToken TOKEN = InternalToken.of(INTERNAL_TOKEN);
+
   private WireMockClients() {}
 
   public static LanguageClient language(String url, Duration readTimeout) {
     return new ClientsConfiguration()
-        .languageClient(RestClient.builder(), properties(url, readTimeout));
+        .languageClient(RestClient.builder(), properties(url, readTimeout), TOKEN);
   }
 
   public static PermissionClient permission(String url) {
     return new ClientsConfiguration()
-        .permissionClient(RestClient.builder(), properties(url, Duration.ofSeconds(10)));
+        .permissionClient(RestClient.builder(), properties(url, Duration.ofSeconds(10)), TOKEN);
   }
 
   private static ServicesProperties properties(String url, Duration readTimeout) {

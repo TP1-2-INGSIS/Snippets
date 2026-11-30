@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.ingsis.snippets.clients.ClientsConfiguration;
+import com.ingsis.snippets.clients.InternalToken;
 import com.ingsis.snippets.clients.ServicesProperties;
 import java.time.Duration;
 import java.util.UUID;
@@ -103,7 +104,9 @@ class RequestIdTest {
     ServicesProperties properties =
         new ServicesProperties(
             endpoint, endpoint, endpoint, Duration.ofSeconds(1), Duration.ofSeconds(2));
-    RestClient client = ClientsConfiguration.restClient(RestClient.builder(), endpoint, properties);
+    RestClient client =
+        ClientsConfiguration.restClient(
+            RestClient.builder(), endpoint, properties, InternalToken.of(null));
 
     MDC.put(RequestId.MDC_KEY, "out-1");
     client.get().uri("/x").retrieve().toBodilessEntity();

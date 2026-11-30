@@ -12,24 +12,34 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(ServicesProperties.class)
+@EnableConfigurationProperties({ServicesProperties.class, InternalAuthProperties.class})
 public class ClientsConfiguration {
 
+  /** Fails fast when {@code INTERNAL_API_TOKEN} is missing (unless internal auth is disabled). */
   @Bean
-  public LanguageClient languageClient(RestClient.Builder builder, ServicesProperties properties) {
-    return new RestLanguageClient(restClient(builder, properties.language(), properties));
+  public InternalToken internalToken(InternalAuthProperties properties) {
+    return InternalToken.from(properties);
+  }
+
+  @Bean
+  public LanguageClient languageClient(
+      RestClient.Builder builder, ServicesProperties properties, InternalToken token) {
+    return new RestLanguageClient(restClient(builder, properties.language(), properties, token));
   }
 
   @Bean
   public PermissionClient permissionClient(
-      RestClient.Builder builder, ServicesProperties properties) {
-    return new RestPermissionClient(restClient(builder, properties.permission(), properties));
+      RestClient.Builder builder, ServicesProperties properties, InternalToken token) {
+    return new RestPermissionClient(
+        restClient(builder, properties.permission(), properties, token));
   }
 
+  /** A client for one downstream service: timeouts, X-Request-ID and X-Internal-Token. */
   public static RestClient restClient(
       RestClient.Builder builder,
       ServicesProperties.Endpoint endpoint,
-      ServicesProperties properties) {
+      ServicesProperties properties,
+      InternalToken token) {
     SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
     requestFactory.setConnectTimeout(properties.connectTimeout());
     requestFactory.setReadTimeout(properties.readTimeout());
@@ -38,6 +48,7 @@ public class ClientsConfiguration {
         .baseUrl(endpoint.url())
         .requestFactory(requestFactory)
         .requestInterceptor(new RequestIdInterceptor())
+        .requestInterceptor(token.interceptor())
         .build();
   }
 }

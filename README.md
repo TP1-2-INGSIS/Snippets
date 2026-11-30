@@ -57,6 +57,8 @@ cobertura ≥ 80 % (JaCoCo). Requiere Docker para los tests de repositorio.
 | `TASK_RETRY_BACKOFF` | `2s` | Espera (multiplicada por el nº de fallos) antes de reintentar un resultado que falló al aplicarse |
 | `ENGINE_CHECK_INTERVAL` | `10m` | Cada cuánto se consulta `GET /languages` para detectar una `engineVersion` nueva (también al arrancar). Si cambió, o el lenguaje es nuevo, se re-encola el lint de todos sus snippets |
 | `TASKS_CONSUMER_ENABLED` | `true` | Apaga el consumidor de resultados (útil en tests o réplicas sin consumidor) |
+| `INTERNAL_API_TOKEN` | (vacío) | Secreto compartido (aleatorio, ≥ 32 caracteres) que se manda como `X-Internal-Token` a Permission, Language y Assets. **Obligatorio**: sin él la app no arranca. Nunca se loguea |
+| `INTERNAL_AUTH_ENABLED` | `true` | Solo `true` o `false` (otro valor no arranca). `false` (tests, compose local) hace opcional el token y loguea un WARN; si igual está seteado se sigue mandando |
 | `SERVICES_CONNECT_TIMEOUT` | `2s` | Timeout de conexión a los otros servicios |
 | `SERVICES_READ_TIMEOUT` | `10s` | Timeout de lectura (debe superar los 5 s de ejecución de Language) |
 | `RUN_IDLE_TIMEOUT` | `6m` | Inactividad máxima del relay WebSocket de ejecución |
@@ -94,6 +96,13 @@ genera un UUID), lo pone en el MDC como `requestId` (aparece en cada línea de l
 lo devuelve en el header de la respuesta y lo reenvía en todas las llamadas salientes a Language,
 Permissions y Assets, y en el handshake WebSocket hacia Language (`/run` y `/tests/{id}/run`). No viaja
 en las tareas de Redis (`TaskEvent` es contrato con Language; los hilos de Redis no tienen request).
+
+## Autenticación entre servicios (`X-Internal-Token`)
+
+Snippets es el único que llama a Permission, Language y Assets. Cada llamada saliente (HTTP y el
+handshake WebSocket hacia Language en `/run` y `/tests/{id}/run`) lleva `X-Internal-Token` con el
+valor de `INTERNAL_API_TOKEN`; los receptores lo comparan y responden 401 si no coincide. Si el
+token está vacío la app no arranca, salvo `INTERNAL_AUTH_ENABLED=false` (tests/local).
 
 ## Health (Actuator)
 

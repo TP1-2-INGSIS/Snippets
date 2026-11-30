@@ -1,8 +1,10 @@
 package com.ingsis.snippets.clients;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -269,5 +271,16 @@ class RestLanguageClientTest {
         .isInstanceOf(DownstreamException.class)
         .extracting(ex -> ((ApiException) ex).code())
         .isEqualTo(ErrorCode.DOWNSTREAM_ERROR);
+  }
+
+  @Test
+  void everyCallCarriesTheInternalToken() {
+    server.stubFor(get("/languages").willReturn(okJson("[]")));
+
+    client.languages();
+
+    server.verify(
+        getRequestedFor(urlEqualTo("/languages"))
+            .withHeader("X-Internal-Token", equalTo(WireMockClients.INTERNAL_TOKEN)));
   }
 }

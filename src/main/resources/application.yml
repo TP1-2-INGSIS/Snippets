@@ -64,6 +64,12 @@ management:
         readiness:
           include: readinessState,db,redis
 
+# Shared secret sent as X-Internal-Token to Permission, Language and Assets (HTTP and the WebSocket
+# handshake). Startup fails if it is blank, unless INTERNAL_AUTH_ENABLED=false (tests/local only).
+internal-auth:
+  enabled: ${INTERNAL_AUTH_ENABLED:true}
+  token: ${INTERNAL_API_TOKEN:}
+
 services:
   connect-timeout: ${SERVICES_CONNECT_TIMEOUT:2s}
   # Must stay above Language Service's 5s execution limit.
