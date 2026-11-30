@@ -5,11 +5,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.ingsis.snippets.clients.InternalToken;
 import com.ingsis.snippets.clients.ServicesProperties;
+import com.ingsis.snippets.clients.WireMockClients;
+import com.ingsis.snippets.common.error.ServiceUnavailableException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import java.net.URI;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
@@ -25,12 +29,28 @@ class LanguageConnectorTest {
   private final WebSocketClient client = mock(WebSocketClient.class);
   private final WebSocketHandler handler = mock(WebSocketHandler.class);
 
+  private CircuitBreaker breaker = WireMockClients.breakers().language();
+
   private LanguageConnector connector(String url, InternalToken token) {
-    ServicesProperties.Endpoint endpoint = new ServicesProperties.Endpoint(url);
-    ServicesProperties services =
-        new ServicesProperties(
-            endpoint, endpoint, endpoint, Duration.ofSeconds(1), Duration.ofSeconds(1));
-    return new LanguageConnector(services, token, client);
+    ServicesProperties services = WireMockClients.properties(url, Duration.ofSeconds(1));
+    return new LanguageConnector(services, token, breaker, client);
+  }
+
+  @Test
+  void failedHandshakesOpenTheBreakerAndThenNoConnectionIsAttempted() {
+    when(client.execute(eq(handler), any(WebSocketHttpHeaders.class), any(URI.class)))
+        .thenReturn(CompletableFuture.failedFuture(new java.io.IOException("refused")));
+    LanguageConnector connector = connector("http://language:8080", InternalToken.of("t"));
+
+    for (int i = 0; i < 5; i++) {
+      assertThatThrownBy(() -> connector.connect("printscript", handler, null))
+          .isInstanceOf(IllegalStateException.class);
+    }
+    assertThat(breaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+    assertThatThrownBy(() -> connector.connect("printscript", handler, null))
+        .isInstanceOf(ServiceUnavailableException.class)
+        .hasMessageContaining("Language Service is temporarily unavailable");
+    verify(client, times(5)).execute(eq(handler), any(WebSocketHttpHeaders.class), any(URI.class));
   }
 
   @Test

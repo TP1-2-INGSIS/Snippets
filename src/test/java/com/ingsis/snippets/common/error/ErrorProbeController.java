@@ -55,6 +55,16 @@ class ErrorProbeController {
         "Language Service unavailable", new RuntimeException("connection refused"));
   }
 
+  @GetMapping("/unavailable")
+  void unavailable() {
+    throw new ServiceUnavailableException("Language Service is down");
+  }
+
+  @GetMapping("/execution-timeout")
+  void executionTimeout() {
+    throw new ExecutionTimeoutException("Tiempo agotado (10 s)");
+  }
+
   @GetMapping("/unexpected")
   void unexpected() {
     throw new IllegalStateException("secret internal detail");

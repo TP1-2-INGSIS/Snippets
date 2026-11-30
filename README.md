@@ -59,8 +59,14 @@ cobertura ≥ 80 % (JaCoCo). Requiere Docker para los tests de repositorio.
 | `TASKS_CONSUMER_ENABLED` | `true` | Apaga el consumidor de resultados (útil en tests o réplicas sin consumidor) |
 | `INTERNAL_API_TOKEN` | (vacío) | Secreto compartido (aleatorio, ≥ 32 caracteres) que se manda como `X-Internal-Token` a Permission, Language y Assets. **Obligatorio**: sin él la app no arranca. Nunca se loguea |
 | `INTERNAL_AUTH_ENABLED` | `true` | Solo `true` o `false` (otro valor no arranca). `false` (tests, compose local) hace opcional el token y loguea un WARN; si igual está seteado se sigue mandando |
-| `SERVICES_CONNECT_TIMEOUT` | `2s` | Timeout de conexión a los otros servicios |
-| `SERVICES_READ_TIMEOUT` | `10s` | Timeout de lectura (debe superar los 5 s de ejecución de Language) |
+| `SERVICES_CONNECT_TIMEOUT` | `2s` | Timeout de conexión a Language, Permission y Assets |
+| `SERVICES_LANGUAGE_READ_TIMEOUT` | `15s` | Timeout de lectura hacia Language. Debe ser ≥ timeout de ejecución de Language (`INGSIS_EXECUTION_TIMEOUT`, 10 s) + 5 s, para recibir su 422 `EXECUTION_TIMEOUT` antes de cortar |
+| `SERVICES_PERMISSION_READ_TIMEOUT` | `15s` | Timeout de lectura hacia Permission (la búsqueda de usuarios pasa por Auth0, peor caso ~14 s) |
+| `SERVICES_ASSETS_READ_TIMEOUT` | `10s` | Timeout de lectura hacia Assets |
+| `SERVICES_CIRCUIT_BREAKER_ENABLED` | `true` | Circuit breakers hacia los servicios (ver Resiliencia). `false` solo para diagnóstico |
+| `SERVICES_CIRCUIT_BREAKER_OPEN_WAIT` | `30s` | Cuánto falla rápido (503) un breaker abierto antes de dejar pasar llamadas de prueba |
+| `REDIS_TIMEOUT` | `5s` | Timeout por comando de Redis (Lettuce usa 60 s por defecto) |
+| `REDIS_CONNECT_TIMEOUT` | `2s` | Timeout de conexión a Redis |
 | `RUN_IDLE_TIMEOUT` | `6m` | Inactividad máxima del relay WebSocket de ejecución |
 | `DB_INIT_FAIL_TIMEOUT_MS` | `60000` | Hikari `initialization-fail-timeout`: cuánto espera el arranque a que Postgres acepte conexiones antes de abortar (`-1` = espera indefinida, `0` = falla enseguida) |
 | `FLYWAY_CONNECT_RETRIES` | `10` | Reintentos de Flyway al conectarse a la base durante el arranque |
@@ -75,6 +81,28 @@ Si Assets responde `409 Conflict` a un `POST` (el `snippetId` ya existe: migraci
 otra instancia o un huérfano de un intento anterior), Snippets lo toma como "ya subido" y hace `PUT`
 con el contenido que tiene (en la migración la columna `content` es la fuente de verdad) y recién
 después limpia la columna. Un 409 ya no cuenta como fallo.
+
+### Resiliencia hacia Language, Permission y Assets
+
+- **Timeouts por cliente**: conexión 2 s para los tres; lectura 15 s Language, 15 s Permission, 10 s
+  Assets. El JWKS de Auth0 se baja con 2 s / 5 s.
+- **Circuit breaker por servicio** (Resilience4j, un breaker para Language, otro para Permission y otro
+  para Assets; el de Language también protege el handshake WebSocket de `/run`). Ventana de las
+  últimas **10** llamadas; con al menos **5** llamadas y **≥ 50 %** de fallas se abre. Abierto, responde
+  enseguida **503** `SERVICE_UNAVAILABLE` (`"Language Service is temporarily unavailable; try again in
+  a few seconds"`) sin tocar la red durante `SERVICES_CIRCUIT_BREAKER_OPEN_WAIT` (30 s); después deja
+  pasar **3** llamadas de prueba y, si fallan menos del 50 %, se cierra. Solo cuentan como falla los
+  errores de conexión, los timeouts y los 5xx; un 4xx (por ejemplo el 422 `EXECUTION_TIMEOUT` o
+  `INVALID_SOURCE` de Language) es un error del pedido y cuenta como éxito. Cada cambio de estado se
+  loguea (WARN al abrir) y se registra como evento custom `CircuitBreakerStateChange`
+  (`service`, `fromState`, `toState`) en New Relic.
+- **Reintentos**: solo `GET` (idempotentes) y solo si la conexión fue rechazada (`ConnectException`:
+  no se llegó a mandar nada, típico de una task reiniciando en un rolling update): 1 reintento a los
+  200 ms. Los timeouts y los 5xx no se reintentan, porque multiplicarían la espera del usuario y la
+  carga sobre un servicio que ya está mal.
+- **Timeout de ejecución**: si Language corta el código del usuario responde 422 `EXECUTION_TIMEOUT`;
+  Snippets lo devuelve igual, 422 `EXECUTION_TIMEOUT` con el mensaje de Language (`"Tiempo de
+  ejecución agotado (10 s)"`).
 
 ### Arranque resiliente
 
@@ -317,7 +345,9 @@ Evento `RedisSaturation`:
 | 404 | `NOT_FOUND` | snippet / test inexistente, o sin ningún rol (D04) |
 | 409 | `ALREADY_SHARED` | ya compartido |
 | 422 | `INVALID_SNIPPET` | el código no pasa `validate` (`details` con los errores) |
-| 502 | `DOWNSTREAM_ERROR` | Language o Permission caídos o con 5xx |
+| 422 | `EXECUTION_TIMEOUT` | Language cortó la ejecución del código por tiempo (mensaje de Language) |
+| 502 | `DOWNSTREAM_ERROR` | Language, Permission o Assets caídos, con timeout o con 5xx |
+| 503 | `SERVICE_UNAVAILABLE` | el circuit breaker de ese servicio está abierto: se falla rápido, reintentar en unos segundos |
 
 ## Arquitectura
 

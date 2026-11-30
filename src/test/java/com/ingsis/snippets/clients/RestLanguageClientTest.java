@@ -24,6 +24,7 @@ import com.ingsis.snippets.common.error.ApiException;
 import com.ingsis.snippets.common.error.BadRequestException;
 import com.ingsis.snippets.common.error.DownstreamException;
 import com.ingsis.snippets.common.error.ErrorCode;
+import com.ingsis.snippets.common.error.ExecutionTimeoutException;
 import com.ingsis.snippets.common.error.InvalidSnippetException;
 import com.ingsis.snippets.common.error.UnsupportedLanguageException;
 import java.time.Duration;
@@ -206,6 +207,28 @@ class RestLanguageClientTest {
         .isInstanceOfSatisfying(
             InvalidSnippetException.class,
             ex -> assertThat(ex.details()).hasSize(1).first().hasToString("{rule=syntax, line=3}"));
+  }
+
+  @Test
+  void executionTimeoutKeepsLanguagesStatusAndMessage() {
+    server.stubFor(
+        post("/languages/printscript/test")
+            .willReturn(
+                aResponse()
+                    .withStatus(422)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody(
+                        "{\"error\":\"EXECUTION_TIMEOUT\","
+                            + "\"message\":\"Tiempo de ejecución agotado (10 s)\",\"details\":[]}")));
+
+    assertThatThrownBy(() -> client.test("printscript", CONTENT, "1.1", List.of(), List.of()))
+        .isInstanceOfSatisfying(
+            ExecutionTimeoutException.class,
+            ex -> {
+              assertThat(ex.code()).isEqualTo(ErrorCode.EXECUTION_TIMEOUT);
+              assertThat(ex.code().status().value()).isEqualTo(422);
+              assertThat(ex.getMessage()).isEqualTo("Tiempo de ejecución agotado (10 s)");
+            });
   }
 
   @Test

@@ -11,6 +11,9 @@ spring:
   data:
     redis:
       url: ${REDIS_URL:redis://localhost:6379}
+      # Lettuce waits 60s per command by default; no command here blocks on purpose.
+      timeout: ${REDIS_TIMEOUT:5s}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
   jpa:
     open-in-view: false
     hibernate:
@@ -70,16 +73,33 @@ internal-auth:
   enabled: ${INTERNAL_AUTH_ENABLED:true}
   token: ${INTERNAL_API_TOKEN:}
 
+# Downstream services: per-client timeouts, one circuit breaker per service and a retry of GETs
+# whose connection was refused. See README (Resiliencia).
 services:
   connect-timeout: ${SERVICES_CONNECT_TIMEOUT:2s}
-  # Must stay above Language Service's 5s execution limit.
-  read-timeout: ${SERVICES_READ_TIMEOUT:10s}
+  read-timeout: 5s
   language:
     url: ${LANGUAGE_SERVICE_URL:http://localhost:8082}
+    # >= Language's execution timeout (ingsis.execution.timeout, 10s) + 5s, so its 422
+    # EXECUTION_TIMEOUT arrives before we give up.
+    read-timeout: ${SERVICES_LANGUAGE_READ_TIMEOUT:15s}
   permission:
     url: ${PERMISSION_SERVICE_URL:http://localhost:8081}
+    # User search goes to Auth0 (worst case ~14s inside Permission).
+    read-timeout: ${SERVICES_PERMISSION_READ_TIMEOUT:15s}
   assets:
     url: ${ASSETS_SERVICE_URL:http://localhost:8083}
+    read-timeout: ${SERVICES_ASSETS_READ_TIMEOUT:10s}
+  circuit-breaker:
+    enabled: ${SERVICES_CIRCUIT_BREAKER_ENABLED:true}
+    failure-rate-threshold: 50
+    sliding-window-size: 10
+    minimum-number-of-calls: 5
+    wait-in-open-state: ${SERVICES_CIRCUIT_BREAKER_OPEN_WAIT:30s}
+    half-open-calls: 3
+  retry:
+    get-max-attempts: 2
+    backoff: 200ms
 
 # SNIP-4 (D3): donde vive el contenido de los snippets. `database` (default) = columna `content`;
 # `assets` = Assets service (blob). En `assets` el migrador mueve las filas viejas al arrancar.

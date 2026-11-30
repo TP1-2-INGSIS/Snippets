@@ -14,6 +14,7 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import com.ingsis.snippets.clients.ClientsConfiguration;
 import com.ingsis.snippets.clients.InternalToken;
 import com.ingsis.snippets.clients.ServicesProperties;
+import com.ingsis.snippets.clients.WireMockClients;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -100,13 +101,15 @@ class RequestIdTest {
   @Test
   void outboundCallsCarryTheCurrentId() {
     DOWNSTREAM.stubFor(get(urlEqualTo("/x")).willReturn(aResponse().withStatus(200)));
-    ServicesProperties.Endpoint endpoint = new ServicesProperties.Endpoint(DOWNSTREAM.baseUrl());
     ServicesProperties properties =
-        new ServicesProperties(
-            endpoint, endpoint, endpoint, Duration.ofSeconds(1), Duration.ofSeconds(2));
+        WireMockClients.properties(DOWNSTREAM.baseUrl(), Duration.ofSeconds(2));
     RestClient client =
         ClientsConfiguration.restClient(
-            RestClient.builder(), endpoint, properties, InternalToken.of(null));
+            RestClient.builder(),
+            properties.permission(),
+            properties,
+            InternalToken.of(null),
+            WireMockClients.breakers().permission());
 
     MDC.put(RequestId.MDC_KEY, "out-1");
     client.get().uri("/x").retrieve().toBodilessEntity();

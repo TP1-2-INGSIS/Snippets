@@ -5,6 +5,7 @@ import com.ingsis.snippets.clients.DownstreamCalls;
 import com.ingsis.snippets.clients.DownstreamError;
 import com.ingsis.snippets.common.error.ApiException;
 import com.ingsis.snippets.common.error.BadRequestException;
+import com.ingsis.snippets.common.error.ExecutionTimeoutException;
 import com.ingsis.snippets.common.error.InvalidSnippetException;
 import com.ingsis.snippets.common.error.UnsupportedLanguageException;
 import java.util.List;
@@ -90,6 +91,8 @@ public class RestLanguageClient implements LanguageClient {
           new UnsupportedLanguageException(error.message());
       case "INVALID_RULES" -> new BadRequestException(error.message());
       case "INVALID_SOURCE" -> new InvalidSnippetException(error.violations());
+      // Language stopped the user's code (ingsis.execution.timeout): keep its 422 and message.
+      case "EXECUTION_TIMEOUT" -> new ExecutionTimeoutException(error.message());
       default -> null;
     };
   }

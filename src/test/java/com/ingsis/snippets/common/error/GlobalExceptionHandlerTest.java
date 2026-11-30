@@ -35,6 +35,8 @@ class GlobalExceptionHandlerTest {
     "/probe/bad-request,          400, BAD_REQUEST,          Invalid rules",
     "/probe/conflict,             409, ALREADY_SHARED,       Already shared",
     "/probe/downstream,           502, DOWNSTREAM_ERROR,     Language Service unavailable",
+    "/probe/unavailable,          503, SERVICE_UNAVAILABLE,  Language Service is down",
+    "/probe/execution-timeout,    422, EXECUTION_TIMEOUT,    Tiempo agotado (10 s)",
   })
   void mapsDomainExceptionsToTheirStatusAndCode(
       String path, int status, String code, String message) throws Exception {
