@@ -126,7 +126,53 @@ identidad o con un token inválido, el servicio responde `401 UNAUTHENTICATED` (
 
 Hay que configurar `AUTH0_ISSUER_URI` + `AUTH0_AUDIENCE`, `AUTH_HEADER_IDENTITY_ENABLED=true`, o
 ambos; si no, la app no arranca. Con el header habilitado y sin `AUTH0_*`, arranca y acepta solo
-`X-User-Id`. El decoder no consulta a Auth0 al arrancar.
+`X-User-Id`. El decoder no consulta a Auth0 al arrancar. La descarga del JWKS tiene timeouts
+(conexión 2 s, lectura 5 s) para que un Auth0 lento no deje requests colgadas.
+
+### Scopes (`read:snippets` / `write:snippets`)
+
+Además de validar el token, cada request necesita un scope:
+
+| Request | Scope |
+|---|---|
+| `GET`, `HEAD` | `read:snippets` |
+| `POST`, `PUT`, `PATCH`, `DELETE` | `write:snippets` |
+| Ejecutar código: WebSocket `/snippets/{id}/run`, WebSocket y REST `/snippets/{id}/tests/{testId}/run` | `write:snippets` |
+
+Ejecutar es una acción, no una lectura (consume CPU de Language y el test run guarda `lastStatus`),
+así que pide `write:snippets` aunque el handshake del WebSocket sea un `GET`; es el mismo criterio que
+el `POST` del test run REST. Los scopes se leen del claim `scope` (separado por espacios) y del claim
+`permissions` (array, RBAC de Auth0); vale cualquiera de los dos. `/actuator/health/**` no pide nada.
+Las identidades por `X-User-Id` (`AUTH_HEADER_IDENTITY_ENABLED=true`, solo tests/local) no se chequean.
+
+| Variable | Default | Descripción |
+|---|---|---|
+| `AUTH_SCOPES_MODE` | `report` | `enforce`: si falta el scope responde **403** `FORBIDDEN` (`"Missing required scope: write:snippets"`, header `WWW-Authenticate: Bearer error="insufficient_scope"`). `report`: deja pasar, loguea un WARN por usuario (`sub`) y scope faltante como máximo cada hora, y agrega el atributo `missingScope` a la transacción de New Relic. Otro valor: la app no arranca |
+
+El default es `report` porque el tenant de Auth0 todavía no define estos permisos: con `enforce`
+todos los tokens actuales (sin scopes) recibirían 403. Para pasar a `enforce`:
+
+1. **Definir los permisos en la API.** Auth0 Dashboard → *Applications* → *APIs* → la API cuyo
+   *Identifier* es `AUTH0_AUDIENCE` → pestaña *Permissions*: agregar `read:snippets` ("Leer snippets,
+   reglas y tests") y `write:snippets` ("Crear, editar, borrar, compartir y ejecutar").
+2. **Dárselos a los usuarios del SPA (RBAC, sin cambios en la UI).** En la misma API → *Settings* →
+   *RBAC Settings*: activar **Enable RBAC** y **Add Permissions in the Access Token** y guardar.
+   Después *User Management* → *Roles* → *Create Role* (p. ej. `snippet-user`) → pestaña
+   *Permissions* → *Add Permissions* → elegir la API y tildar los dos. Asignar el rol a todos los
+   usuarios (*Users* → usuario → *Roles* → *Assign Roles*) y a los nuevos (por ejemplo con una Action
+   *Post Login* que asigne el rol vía Management API si el usuario no tiene roles). El access token
+   pasa a traer `"permissions": ["read:snippets","write:snippets"]`.
+   - Alternativa sin RBAC: dejar RBAC apagado y que el SPA pida los scopes en el login
+     (`authorizationParams.scope = "openid profile email read:snippets write:snippets"`, con la
+     `audience` de la API); Auth0 los pone en el claim `scope`. Requiere un cambio en printscript-ui.
+3. **Clientes M2M (si hay).** En la API → pestaña *Machine to Machine Applications*: autorizar cada
+   aplicación y tildar los permisos que necesita. Sus tokens (client credentials) traen `scope`.
+4. **Verificar en modo `report`.** Con tokens nuevos (cerrar sesión y volver a entrar), no deben
+   aparecer más WARN `lacks scope` en los logs, y en New Relic
+   `SELECT count(*) FROM Transaction WHERE missingScope IS NOT NULL FACET missingScope SINCE 1 day ago`
+   debe dar 0.
+5. **Activar.** Poner `AUTH_SCOPES_MODE=enforce` en el entorno de snippet-service y redeployar. Para
+   volver atrás, `AUTH_SCOPES_MODE=report`.
 
 ## Endpoints
 
@@ -258,7 +304,7 @@ Evento `RedisSaturation`:
 | 400 | `BAD_REQUEST` | body / params inválidos |
 | 400 | `UNSUPPORTED_LANGUAGE` | lenguaje o versión no soportados |
 | 401 | `UNAUTHENTICATED` | sin identidad o token inválido |
-| 403 | `FORBIDDEN` | tiene rol pero no alcanza para la acción |
+| 403 | `FORBIDDEN` | tiene rol pero no alcanza para la acción, o (con `AUTH_SCOPES_MODE=enforce`) al token le falta el scope |
 | 404 | `NOT_FOUND` | snippet / test inexistente, o sin ningún rol (D04) |
 | 409 | `ALREADY_SHARED` | ya compartido |
 | 422 | `INVALID_SNIPPET` | el código no pasa `validate` (`details` con los errores) |

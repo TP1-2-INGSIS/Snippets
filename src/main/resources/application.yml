@@ -29,6 +29,12 @@ auth:
   jwks-uri: ${AUTH0_JWKS_URI:}
   header-identity-enabled: ${AUTH_HEADER_IDENTITY_ENABLED:false}
 
+# Token scopes: GET/HEAD need read:snippets, writes and code execution need write:snippets.
+# `report` (default) allows and logs/records the missing scope; `enforce` answers 403. See README.
+security:
+  scopes:
+    mode: ${AUTH_SCOPES_MODE:report}
+
 logging:
   pattern:
     level: "%5p [%X{requestId:-}]"

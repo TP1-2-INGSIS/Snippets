@@ -7,15 +7,18 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -35,6 +38,7 @@ import org.springframework.security.oauth2.server.resource.web.authentication.Be
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.web.client.RestTemplate;
 import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.ObjectMapper;
 
@@ -48,12 +52,19 @@ import tools.jackson.databind.ObjectMapper;
  *   <li>With {@code AUTH_HEADER_IDENTITY_ENABLED=true}, a request without a Bearer token may use
  *       {@code X-User-Id} (tests, local, e2e only).
  *   <li>If neither is configured the application refuses to start.
+ *   <li>Token scopes ({@code read:snippets}/{@code write:snippets}) are checked by {@link
+ *       ScopeAuthorization}, enforced or only reported depending on {@code AUTH_SCOPES_MODE}.
  * </ul>
  */
 @Configuration(proxyBeanMethods = false)
 class SecurityConfig {
 
   static final String USER_HEADER = "X-User-Id";
+
+  static final Duration JWKS_CONNECT_TIMEOUT = Duration.ofSeconds(2);
+  static final Duration JWKS_READ_TIMEOUT = Duration.ofSeconds(5);
+
+  private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
 
   /**
    * The execution WebSockets (interactive run and test run): browsers can't set headers, so they
@@ -65,17 +76,25 @@ class SecurityConfig {
   private final String audience;
   private final String jwksUri;
   private final boolean headerIdentityEnabled;
+  private final ScopeAuthorization scopes;
 
   SecurityConfig(
       @Value("${auth.issuer-uri:}") String issuerUri,
       @Value("${auth.audience:}") String audience,
       @Value("${auth.jwks-uri:}") String jwksUri,
-      @Value("${auth.header-identity-enabled:false}") boolean headerIdentityEnabled) {
+      @Value("${auth.header-identity-enabled:false}") boolean headerIdentityEnabled,
+      @Value("${security.scopes.mode:report}") String scopesMode) {
     this.issuerUri = issuerUri == null ? "" : issuerUri.strip();
     this.audience = audience == null ? "" : audience.strip();
     this.jwksUri = jwksUri == null ? "" : jwksUri.strip();
     this.headerIdentityEnabled = headerIdentityEnabled;
+    this.scopes = new ScopeAuthorization(ScopesMode.parse(scopesMode));
     validateConfiguration();
+    if (this.scopes.mode() == ScopesMode.REPORT && jwtConfigured()) {
+      log.info(
+          "AUTH_SCOPES_MODE=report: tokens without read:snippets/write:snippets are allowed and"
+              + " reported; set AUTH_SCOPES_MODE=enforce once Auth0 grants them");
+    }
   }
 
   private boolean jwtConfigured() {
@@ -114,7 +133,7 @@ class SecurityConfig {
                 .requestMatchers("/actuator", "/actuator/**")
                 .denyAll()
                 .anyRequest()
-                .authenticated())
+                .access(scopes))
         .exceptionHandling(
             e -> e.authenticationEntryPoint(entryPoint).accessDeniedHandler(accessDenied));
     if (jwtConfigured()) {
@@ -122,7 +141,8 @@ class SecurityConfig {
           o.authenticationEntryPoint(entryPoint)
               .accessDeniedHandler(accessDenied)
               .bearerTokenResolver(bearerTokenResolver())
-              .jwt(Customizer.withDefaults()));
+              .jwt(j ->
+                  j.jwtAuthenticationConverter(ScopeAuthorization.jwtAuthenticationConverter())));
     }
     if (headerIdentityEnabled) {
       http.addFilterBefore(new HeaderIdentityFilter(), BearerTokenAuthenticationFilter.class);
@@ -159,11 +179,20 @@ class SecurityConfig {
     }
     String uri =
         jwksUri.isEmpty() ? withTrailingSlash(issuerUri) + ".well-known/jwks.json" : jwksUri;
-    NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(uri).build();
+    NimbusJwtDecoder decoder =
+        NimbusJwtDecoder.withJwkSetUri(uri).restOperations(jwksRestOperations()).build();
     decoder.setJwtValidator(
         new DelegatingOAuth2TokenValidator<>(
             JwtValidators.createDefaultWithIssuer(issuerUri), audienceValidator(audience)));
     return decoder;
+  }
+
+  /** The default RestTemplate has no timeouts: a slow Auth0 would hang the requests. */
+  static RestTemplate jwksRestOperations() {
+    SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+    factory.setConnectTimeout(JWKS_CONNECT_TIMEOUT);
+    factory.setReadTimeout(JWKS_READ_TIMEOUT);
+    return new RestTemplate(factory);
   }
 
   private static String withTrailingSlash(String uri) {
@@ -197,14 +226,26 @@ class SecurityConfig {
     };
   }
 
-  /** 403 with the common error body (D03), for an identified caller that may not go there. */
+  /**
+   * 403 with the common error body (D03), for an identified caller that may not go there: a token
+   * without the required scope (enforce mode, RFC 6750 {@code insufficient_scope}) or a closed
+   * path.
+   */
   private static AccessDeniedHandler accessDeniedHandler(ObjectMapper objectMapper) {
     return (request, response, ex) -> {
+      Object scope = request.getAttribute(ScopeAuthorization.MISSING_SCOPE_ATTRIBUTE);
+      String message = "Access denied";
+      if (scope != null) {
+        message = "Missing required scope: " + scope;
+        response.setHeader(
+            HttpHeaders.WWW_AUTHENTICATE,
+            "Bearer error=\"insufficient_scope\", scope=\"" + scope + "\"");
+      }
       response.setStatus(HttpServletResponse.SC_FORBIDDEN);
       response.setContentType(MediaType.APPLICATION_JSON_VALUE);
       response.setCharacterEncoding("UTF-8");
       objectMapper.writeValue(
-          response.getOutputStream(), ApiError.of(ErrorCode.FORBIDDEN, "Access denied"));
+          response.getOutputStream(), ApiError.of(ErrorCode.FORBIDDEN, message));
     };
   }
 
