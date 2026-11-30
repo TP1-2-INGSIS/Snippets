@@ -44,7 +44,10 @@ jobs:
       contents: read
       packages: write
     runs-on: ubuntu-latest
-    # Publica la imagen en GHCR solo en push a dev o main (no en PRs ni feature branches)
+    # Publica la imagen en GHCR solo en push a dev o main (no en PRs ni feature branches).
+    # dev construye IMAGE:dev-<sha7> + IMAGE:dev. main (fast-forward de dev, mismo SHA) re-etiqueta
+    # IMAGE:dev-<sha7> como IMAGE:<sha7> + IMAGE:latest sin reconstruir (build once, deploy many);
+    # solo si no existe (hotfix directo a main) construye como antes, con un warning.
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
     concurrency:
       group: deploy-${{ github.ref_name }}
@@ -60,8 +63,29 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Promote the dev image (main)
+        id: promote
+        if: github.ref_name == 'main'
+        env:
+          IMAGE_BASE: ghcr.io/tp1-2-ingsis/snippet-service
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          if docker buildx imagetools inspect "$IMAGE_BASE:dev-$SHORT_SHA" > /dev/null 2>&1; then
+            docker buildx imagetools create \
+              -t "$IMAGE_BASE:$SHORT_SHA" -t "$IMAGE_BASE:latest" "$IMAGE_BASE:dev-$SHORT_SHA"
+            echo "Promoted $IMAGE_BASE:dev-$SHORT_SHA to :$SHORT_SHA and :latest without rebuilding"
+            echo "promoted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::$IMAGE_BASE:dev-$SHORT_SHA does not exist (hotfix straight to main?); building the image from source"
+            echo "promoted=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Extract metadata (tags, labels)
         id: meta
+        if: steps.promote.outputs.promoted != 'true'
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/tp1-2-ingsis/snippet-service
@@ -72,6 +96,7 @@ jobs:
             type=sha,format=short,prefix=,enable=${{ github.ref_name != 'dev' }}
 
       - name: Build and Push Docker Image
+        if: steps.promote.outputs.promoted != 'true'
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -110,5 +135,20 @@ jobs:
           SSH_OPTS=(-i ~/.ssh/deploy_key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
           TARGET="$DEPLOY_USER@$DEPLOY_HOST"
           for svc in snippet-service; do
-            ssh "${SSH_OPTS[@]}" "$TARGET" "docker service update --with-registry-auth --image $IMAGE snippet-searcher_$svc"
+            SERVICE="snippet-searcher_$svc"
+            # --detach=false waits for the rolling update (and for Swarm's rollback, if it fails).
+            UPDATE_OK=true
+            ssh "${SSH_OPTS[@]}" "$TARGET" "docker service update --detach=false --with-registry-auth --image $IMAGE $SERVICE" || UPDATE_OK=false
+            STATE="$(ssh "${SSH_OPTS[@]}" "$TARGET" "docker service inspect --format '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{end}}' $SERVICE")"
+            echo "$SERVICE update state: ${STATE:-none}"
+            case "$STATE" in
+              rollback_completed|rollback_paused|paused)
+                echo "::error::Deploy of $IMAGE to $SERVICE failed: update state is '$STATE' (Swarm rolled back or paused the update)"
+                exit 1
+                ;;
+            esac
+            if [ "$UPDATE_OK" != true ]; then
+              echo "::error::docker service update of $SERVICE to $IMAGE failed"
+              exit 1
+            fi
           done

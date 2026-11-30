@@ -354,6 +354,28 @@ Evento `RedisSaturation`:
 | 502 | `DOWNSTREAM_ERROR` | Language, Permission o Assets caídos, con timeout o con 5xx |
 | 503 | `SERVICE_UNAVAILABLE` | el circuit breaker de ese servicio está abierto: se falla rápido, reintentar en unos segundos |
 
+## Entrega y releases
+
+- Los PRs van a `dev`. Un push a `dev` corre los tests, publica `ghcr.io/tp1-2-ingsis/snippet-service:dev-<sha7>`
+  y `:dev`, y despliega en el entorno de dev.
+- **Pasar a prod** = fast-forward de `main` a `dev` (mismo SHA):
+  ```bash
+  git checkout main && git merge --ff-only origin/dev && git push origin main
+  ```
+  El pipeline de `main` corre los tests y, si existe `:dev-<sha7>`, lo re-etiqueta como `:<sha7>` y
+  `:latest` **sin reconstruir** (la imagen de prod es exactamente la probada en dev). Si no existe
+  (hotfix directo a `main`) avisa con un warning y construye como antes.
+- El deploy (`docker service update --detach=false`) espera al rolling update y falla el job si Swarm
+  terminó en `rollback_completed`, `rollback_paused` o `paused`.
+- **Release SemVer**: con el commit ya en `main` y su imagen `:<sha7>` publicada,
+  ```bash
+  git tag -a v1.1.0 -m "v1.1.0" <sha-de-main> && git push origin v1.1.0
+  ```
+  `release.yml` verifica que el tag apunte a un commit de `main`, re-etiqueta `:<sha7>` como
+  `:1.1.0` (falla si `:<sha7>` no existe) y crea el GitHub Release con notas generadas
+  (categorías en `.github/release.yml`). La versión del build (`build.gradle`) es `1.1.0`; subirla
+  en el PR que prepara la próxima release.
+
 ## Arquitectura
 
 Un paquete por capacidad (`snippet`, `rules`, `sharing`, `download`, `tests`,
