@@ -54,6 +54,7 @@ cobertura ≥ 80 % (JaCoCo). Requiere Docker para los tests de repositorio.
 | `TASK_REAPER_INTERVAL` | `60s` | Cada cuánto corre el reaper |
 | `REDIS_METRICS_ENABLED` | `true` | Activa `RedisSaturationReporter` (evento custom `RedisSaturation`); `false` lo desactiva |
 | `REDIS_METRICS_INTERVAL` | `30s` | Cada cuánto se reporta el evento `RedisSaturation` |
+| `REDIS_STREAM_DEAD_LETTER` | `tasks:printscript:dead` | Dead-letter stream de language-worker; su largo se reporta como `deadLetterLength` |
 | `TASK_RETRY_BACKOFF` | `2s` | Espera (multiplicada por el nº de fallos) antes de reintentar un resultado que falló al aplicarse |
 | `ENGINE_CHECK_INTERVAL` | `10m` | Cada cuánto se consulta `GET /languages` para detectar una `engineVersion` nueva (también al arrancar). Si cambió, o el lenguaje es nuevo, se re-encola el lint de todos sus snippets |
 | `TASKS_CONSUMER_ENABLED` | `true` | Apaga el consumidor de resultados (útil en tests o réplicas sin consumidor) |
@@ -331,6 +332,7 @@ Evento `RedisSaturation`:
 | `memoryUsedRatio` | double 0..1 | `used / max`; se omite si `maxmemory` es 0 |
 | `tasksStreamLength` | long | `XLEN` del stream de tareas (`REDIS_STREAM_TASKS`) |
 | `resultsStreamLength` | long | `XLEN` del stream de resultados (`REDIS_STREAM_RESULTS`) |
+| `deadLetterLength` | long | `XLEN` del dead-letter de los workers (`REDIS_STREAM_DEAD_LETTER`, default `tasks:printscript:dead`); 0 si no existe |
 | `tasksPending` | long | pendientes (XPENDING) del grupo `language-workers` en el stream de tareas |
 | `resultsPending` | long | pendientes del grupo `REDIS_RESULTS_GROUP` en el stream de resultados |
 

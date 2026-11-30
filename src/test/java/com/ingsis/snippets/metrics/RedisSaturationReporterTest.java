@@ -28,6 +28,7 @@ class RedisSaturationReporterTest {
 
   private static final String TASKS = "tasks:printscript";
   private static final String RESULTS = "tasks:results";
+  private static final String DEAD = "tasks:printscript:dead";
 
   private StringRedisTemplate redis;
   private StreamOperations streams;
@@ -53,7 +54,7 @@ class RedisSaturationReporterTest {
             Duration.ofSeconds(30),
             5,
             Duration.ofSeconds(2));
-    reporter = new RedisSaturationReporter(redis, props, recorder);
+    reporter = new RedisSaturationReporter(redis, props, recorder, DEAD);
   }
 
   private void info(String used, String max) {
@@ -80,6 +81,7 @@ class RedisSaturationReporterTest {
     info("500", "1000");
     when(streams.size(TASKS)).thenReturn(7L);
     when(streams.size(RESULTS)).thenReturn(3L);
+    when(streams.size(DEAD)).thenReturn(9L);
     PendingMessagesSummary tasksPending = summary(4);
     PendingMessagesSummary resultsPending = summary(2);
     when(streams.pending(TASKS, "language-workers")).thenReturn(tasksPending);
@@ -93,6 +95,7 @@ class RedisSaturationReporterTest {
         .containsEntry("memoryUsedRatio", 0.5)
         .containsEntry("tasksStreamLength", 7L)
         .containsEntry("resultsStreamLength", 3L)
+        .containsEntry("deadLetterLength", 9L)
         .containsEntry("tasksPending", 4L)
         .containsEntry("resultsPending", 2L);
   }
@@ -120,6 +123,7 @@ class RedisSaturationReporterTest {
     assertThat(recorded())
         .containsEntry("tasksStreamLength", 0L)
         .containsEntry("resultsStreamLength", 0L)
+        .containsEntry("deadLetterLength", 0L)
         .containsEntry("tasksPending", 0L)
         .containsEntry("resultsPending", 0L);
   }

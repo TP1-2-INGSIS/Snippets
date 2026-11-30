@@ -145,3 +145,5 @@ redis:
   metrics:
     enabled: ${REDIS_METRICS_ENABLED:true}
     interval: ${REDIS_METRICS_INTERVAL:30s}
+    # Dead-letter stream of language-worker (XLEN reported as deadLetterLength).
+    dead-letter-stream: ${REDIS_STREAM_DEAD_LETTER:tasks:printscript:dead}

@@ -27,7 +27,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
       "tasks.consumer-enabled=false",
       "tasks.reaper-interval=1h",
       "tasks.stream=metrics:tasks",
-      "tasks.results-stream=metrics:results"
+      "tasks.results-stream=metrics:results",
+      "redis.metrics.dead-letter-stream=metrics:dead"
     })
 @Import({TestcontainersConfiguration.class, RedisSaturationReporterIntegrationTest.Capture.class})
 class RedisSaturationReporterIntegrationTest {
@@ -52,6 +53,7 @@ class RedisSaturationReporterIntegrationTest {
     Map<String, Object> empty = EVENTS.get(EVENTS.size() - 1);
     assertThat(empty)
         .containsEntry("tasksStreamLength", 0L)
+        .containsEntry("deadLetterLength", 0L)
         .containsEntry("tasksPending", 0L)
         .containsEntry("resultsPending", 0L)
         .containsEntry("maxMemoryBytes", 0L)
@@ -63,6 +65,11 @@ class RedisSaturationReporterIntegrationTest {
           .opsForStream()
           .add(StreamRecords.string(Map.of("k", "v")).withStreamKey("metrics:tasks"));
     }
+    redis
+        .opsForStream()
+        .add(
+            StreamRecords.string(Map.of("originalId", "1-0", "reason", "boom"))
+                .withStreamKey("metrics:dead"));
     redis.opsForStream().createGroup("metrics:tasks", ReadOffset.from("0"), "language-workers");
     redis
         .opsForStream()
@@ -72,6 +79,9 @@ class RedisSaturationReporterIntegrationTest {
 
     reporter.report();
     Map<String, Object> busy = EVENTS.get(EVENTS.size() - 1);
-    assertThat(busy).containsEntry("tasksStreamLength", 2L).containsEntry("tasksPending", 2L);
+    assertThat(busy)
+        .containsEntry("tasksStreamLength", 2L)
+        .containsEntry("tasksPending", 2L)
+        .containsEntry("deadLetterLength", 1L);
   }
 }
