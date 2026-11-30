@@ -128,6 +128,58 @@ class ResultProcessorTest {
   }
 
   @Test
+  void failedTestKeepsTheWorkerMessageUntilItIsRunAgainOrPasses() {
+    UUID task = UUID.randomUUID();
+    SnippetTest test = pendingTest(task);
+    String hash = ContentHash.sha256("from-storage");
+
+    processor.apply(withMessage(testResult(task, ResultStatus.FAILED, null, hash), "boom"));
+    assertThat(test.getLastStatus()).isEqualTo(TestStatus.FAILED);
+    assertThat(test.getLastError()).isEqualTo("boom");
+
+    test.markPending(java.time.Instant.now(), 1, task);
+    assertThat(test.getLastError()).isNull();
+
+    processor.apply(withMessage(testResult(task, ResultStatus.OK, true, hash), "ignored"));
+    assertThat(test.getLastStatus()).isEqualTo(TestStatus.PASSED);
+    assertThat(test.getLastError()).isNull();
+  }
+
+  @Test
+  void failedLintKeepsTheWorkerMessageAndOtherStatusesClearIt() {
+    processor.apply(
+        withMessage(
+            result(TaskType.LINT, ResultStatus.FAILED, null, null),
+            "Tiempo de ejecución agotado (10 s)"));
+    assertThat(snippet.getLintStatus()).isEqualTo(LintStatus.FAILED);
+    assertThat(snippet.getLintError()).isEqualTo("Tiempo de ejecución agotado (10 s)");
+
+    snippet.markLintPending(java.time.Instant.now(), 0, LINT_TASK);
+    assertThat(snippet.getLintError()).isNull();
+
+    processor.apply(withMessage(result(TaskType.LINT, ResultStatus.FAILED, null, null), "x"));
+    processor.apply(result(TaskType.LINT, ResultStatus.OK, List.of(), null));
+    assertThat(snippet.getLintStatus()).isEqualTo(LintStatus.COMPLIANT);
+    assertThat(snippet.getLintError()).isNull();
+  }
+
+  private static TaskResultEvent withMessage(TaskResultEvent r, String message) {
+    return new TaskResultEvent(
+        r.taskId(),
+        r.snippetId(),
+        r.type(),
+        r.contentHash(),
+        r.attempts(),
+        r.status(),
+        r.success(),
+        r.errors(),
+        r.formattedContent(),
+        r.outputs(),
+        r.passed(),
+        message);
+  }
+
+  @Test
   void testResultForAReplacedTaskOrOldContentIsIgnored() {
     UUID unknown = UUID.randomUUID();
     given(testsRepo.findByTaskId(unknown)).willReturn(Optional.empty());

@@ -97,7 +97,7 @@ public class ResultProcessor {
     }
     boolean passed =
         result.effectiveStatus() == ResultStatus.OK && Boolean.TRUE.equals(result.passed());
-    test.recordRun(passed ? TestStatus.PASSED : TestStatus.FAILED);
+    test.recordRun(passed ? TestStatus.PASSED : TestStatus.FAILED, result.errorMessage());
     tests.save(test);
     return true;
   }
@@ -111,7 +111,7 @@ public class ResultProcessor {
     if (result.effectiveStatus() == ResultStatus.OK) {
       snippet.setLintStatus(violations.isEmpty() ? LintStatus.COMPLIANT : LintStatus.NON_COMPLIANT);
     } else {
-      snippet.setLintStatus(LintStatus.FAILED);
+      snippet.failLint(result.errorMessage());
     }
   }
 

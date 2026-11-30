@@ -141,6 +141,36 @@ class SnippetTestServiceTest {
   }
 
   @Test
+  void failedRunKeepsLanguagesErrorMessageAndAPassClearsIt() {
+    UUID snippetId = UUID.randomUUID();
+    UUID testId = UUID.randomUUID();
+    SnippetTest test = test(snippetId, testId);
+    given(authorization.require(ana, snippetId, PermissionAction.READ))
+        .willReturn(PermissionRole.READ);
+    given(snippets.findById(snippetId)).willReturn(Optional.of(snippet(snippetId)));
+    given(testsRepo.findByIdAndSnippetId(testId, snippetId)).willReturn(Optional.of(test));
+    given(language.test(any(), any(), any(), any(), any()))
+        .willReturn(
+            new TestResult(
+                false,
+                List.of("a"),
+                List.of(),
+                new com.ingsis.snippets.clients.language.SourceError(
+                    "runtime", "Division by zero", 3, 7)));
+
+    service.run(ana, snippetId, testId);
+    assertThat(test.getLastError()).isEqualTo("Division by zero");
+    assertThat(com.ingsis.snippets.tests.dto.TestView.of(test).lastError())
+        .isEqualTo("Division by zero");
+
+    given(language.test(any(), any(), any(), any(), any()))
+        .willReturn(new TestResult(true, List.of("a"), List.of("a"), null));
+    service.run(ana, snippetId, testId);
+    assertThat(test.getLastStatus()).isEqualTo(TestStatus.PASSED);
+    assertThat(test.getLastError()).isNull();
+  }
+
+  @Test
   void runPropagatesDownstreamFailure() {
     UUID snippetId = UUID.randomUUID();
     UUID testId = UUID.randomUUID();

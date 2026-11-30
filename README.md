@@ -21,7 +21,7 @@ Hace falta una base PostgreSQL y las URLs de los otros dos servicios.
    ```bash
    ./gradlew bootRun
    ```
-   Flyway aplica todas las migraciones de `src/main/resources/db/migration` (hoy `V1`–`V9`) al arrancar. El servicio queda en
+   Flyway aplica todas las migraciones de `src/main/resources/db/migration` (hoy `V1`–`V10`) al arrancar. El servicio queda en
    `http://localhost:8080`.
 
 ### Build y tests
@@ -224,7 +224,7 @@ Todos requieren identidad (ver Autenticación). Errores con el formato común
 | `POST` | `/snippets/revalidate` | Re-encola el lint de todos tus snippets (OWNER) con tus reglas. Responde **202** `{queued}`. Útil para demos de la revalidación |
 | `POST` | `/snippets/format` | Formatear contenido `{content, language, version}` con tus reglas FORMAT → `{content}`; 422 si es inválido (D21) |
 | `POST` | `/snippets/upload` | Crear desde archivo (multipart: `file`, `name`, `description`, `language`, `version`, todos obligatorios) |
-| `GET` | `/snippets/{id}` | Ver un snippet (incluye `sharedWith` si sos OWNER) |
+| `GET` | `/snippets/{id}` | Ver un snippet (incluye `sharedWith` si sos OWNER, y `lintError`: el mensaje del worker si `lintStatus` es `FAILED`, si no `null`) |
 | `GET` | `/snippets` | Listar con `relation`, `name`, `language`, `lintStatus`, `sort`, `order`, `page`, `size` |
 | `PUT` | `/snippets/{id}` | Actualizar (editor, parcial); revalida y re-lintea si cambia el contenido. `description`, si viene, no puede ser vacía |
 | `PUT` | `/snippets/{id}/upload` | Actualizar (archivo) |
@@ -270,6 +270,9 @@ Todos requieren identidad (ver Autenticación). Errores con el formato común
 | `WS` | `/snippets/{id}/tests/{testId}/run?access_token=<JWT>` | Correr un test transmitiendo la salida en vivo (US 9). En prod: `wss://<host>/api/snippets/{id}/tests/{testId}/run` |
 
 `lastStatus` de un test (`GET /snippets/{id}/tests`): `NOT_RUN`, `PENDING`, `PASSED` o `FAILED`.
+`lastError` (string o `null`): con `FAILED`, el motivo cuando se conoce (el `errorMessage` del worker
+o el error de Language en el run REST, por ejemplo `"Tiempo de ejecución agotado (10 s)"`); se limpia
+al volver a correr el test o cuando pasa.
 
 **WebSocket de test (US 9).** Misma autenticación que `/snippets/{id}/run` (JWT en `?access_token=`) y
 permiso READ sobre el snippet; el test debe ser del snippet. Snippets abre la sesión con Language

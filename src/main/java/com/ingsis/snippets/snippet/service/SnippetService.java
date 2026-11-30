@@ -282,6 +282,7 @@ public class SnippetService {
         role,
         s.getLintStatus(),
         s.getLintViolations(),
+        s.getLintError(),
         sharedWith,
         s.getCreatedAt(),
         s.getUpdatedAt());

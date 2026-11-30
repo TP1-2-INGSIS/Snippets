@@ -38,7 +38,8 @@ class SnippetTestControllerTest {
     UUID testId = UUID.randomUUID();
     given(service.create(any(CurrentUser.class), eq(snippetId), any()))
         .willReturn(
-            new TestView(testId, "t", List.of("Ana"), List.of("Hola Ana"), TestStatus.NOT_RUN));
+            new TestView(
+                testId, "t", List.of("Ana"), List.of("Hola Ana"), TestStatus.NOT_RUN, null));
 
     mvc.perform(
             post("/snippets/" + snippetId + "/tests")
@@ -67,11 +68,17 @@ class SnippetTestControllerTest {
     UUID snippetId = UUID.randomUUID();
     given(service.list(any(CurrentUser.class), eq(snippetId)))
         .willReturn(
-            List.of(new TestView(UUID.randomUUID(), "t", List.of(), List.of(), TestStatus.PASSED)));
+            List.of(
+                new TestView(UUID.randomUUID(), "t", List.of(), List.of(), TestStatus.PASSED, null),
+                new TestView(
+                    UUID.randomUUID(), "u", List.of(), List.of(), TestStatus.FAILED, "boom")));
 
     mvc.perform(get("/snippets/" + snippetId + "/tests").header("X-User-Id", "user-ana"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$[0].lastStatus").value("PASSED"));
+        .andExpect(jsonPath("$[0].lastStatus").value("PASSED"))
+        .andExpect(jsonPath("$[0].lastError").doesNotExist())
+        .andExpect(jsonPath("$[1].lastStatus").value("FAILED"))
+        .andExpect(jsonPath("$[1].lastError").value("boom"));
   }
 
   @Test
