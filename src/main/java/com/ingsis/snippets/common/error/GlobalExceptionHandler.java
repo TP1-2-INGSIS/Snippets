@@ -34,7 +34,10 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
   @ExceptionHandler(ApiException.class)
   ResponseEntity<ApiError> handleApi(ApiException ex) {
-    if (ex.code().status().is5xxServerError()) {
+    if (ex.code() == ErrorCode.SERVICE_UNAVAILABLE) {
+      // Breaker open: expected while a dependency is down, the transition was already logged.
+      log.debug("{}: {}", ex.code(), ex.getMessage());
+    } else if (ex.code().status().is5xxServerError()) {
       log.warn("{}: {}", ex.code(), ex.getMessage(), ex);
     }
     return ResponseEntity.status(ex.code().status())

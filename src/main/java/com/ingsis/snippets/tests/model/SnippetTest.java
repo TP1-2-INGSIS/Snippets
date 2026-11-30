@@ -1,5 +1,6 @@
 package com.ingsis.snippets.tests.model;
 
+import com.ingsis.snippets.common.ErrorMessages;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -42,6 +43,11 @@ public class SnippetTest {
   @Nullable
   @Column(name = "last_run_at")
   private Instant lastRunAt;
+
+  /** Why the last run FAILED, when known; {@code null} otherwise. */
+  @Nullable
+  @Column(name = "last_error")
+  private String lastError;
 
   @Nullable
   @Column(name = "task_id")
@@ -108,8 +114,18 @@ public class SnippetTest {
   }
 
   public void recordRun(TestStatus status) {
+    recordRun(status, null);
+  }
+
+  /** Records a run; {@code error} is only kept when the test FAILED. */
+  public void recordRun(TestStatus status, @Nullable String error) {
     this.lastStatus = status;
     this.lastRunAt = Instant.now();
+    this.lastError = status == TestStatus.FAILED ? ErrorMessages.clean(error) : null;
+  }
+
+  public @Nullable String getLastError() {
+    return lastError;
   }
 
   /**
@@ -117,6 +133,7 @@ public class SnippetTest {
    */
   public void markPending(Instant now, int attempts, UUID taskId) {
     this.lastStatus = TestStatus.PENDING;
+    this.lastError = null;
     this.requestedAt = now;
     this.attempts = attempts;
     this.taskId = taskId;

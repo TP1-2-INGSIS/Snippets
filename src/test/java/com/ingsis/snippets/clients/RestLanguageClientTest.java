@@ -1,8 +1,10 @@
 package com.ingsis.snippets.clients;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -22,6 +24,7 @@ import com.ingsis.snippets.common.error.ApiException;
 import com.ingsis.snippets.common.error.BadRequestException;
 import com.ingsis.snippets.common.error.DownstreamException;
 import com.ingsis.snippets.common.error.ErrorCode;
+import com.ingsis.snippets.common.error.ExecutionTimeoutException;
 import com.ingsis.snippets.common.error.InvalidSnippetException;
 import com.ingsis.snippets.common.error.UnsupportedLanguageException;
 import java.time.Duration;
@@ -207,6 +210,28 @@ class RestLanguageClientTest {
   }
 
   @Test
+  void executionTimeoutKeepsLanguagesStatusAndMessage() {
+    server.stubFor(
+        post("/languages/printscript/test")
+            .willReturn(
+                aResponse()
+                    .withStatus(422)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody(
+                        "{\"error\":\"EXECUTION_TIMEOUT\","
+                            + "\"message\":\"Tiempo de ejecución agotado (10 s)\",\"details\":[]}")));
+
+    assertThatThrownBy(() -> client.test("printscript", CONTENT, "1.1", List.of(), List.of()))
+        .isInstanceOfSatisfying(
+            ExecutionTimeoutException.class,
+            ex -> {
+              assertThat(ex.code()).isEqualTo(ErrorCode.EXECUTION_TIMEOUT);
+              assertThat(ex.code().status().value()).isEqualTo(422);
+              assertThat(ex.getMessage()).isEqualTo("Tiempo de ejecución agotado (10 s)");
+            });
+  }
+
+  @Test
   void unknownClientErrorIsDownstream() {
     stubPostError("lint", 400, "BAD_REQUEST");
 
@@ -269,5 +294,16 @@ class RestLanguageClientTest {
         .isInstanceOf(DownstreamException.class)
         .extracting(ex -> ((ApiException) ex).code())
         .isEqualTo(ErrorCode.DOWNSTREAM_ERROR);
+  }
+
+  @Test
+  void everyCallCarriesTheInternalToken() {
+    server.stubFor(get("/languages").willReturn(okJson("[]")));
+
+    client.languages();
+
+    server.verify(
+        getRequestedFor(urlEqualTo("/languages"))
+            .withHeader("X-Internal-Token", equalTo(WireMockClients.INTERNAL_TOKEN)));
   }
 }

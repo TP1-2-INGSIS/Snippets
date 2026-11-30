@@ -1,5 +1,6 @@
 package com.ingsis.snippets.snippet.model;
 
+import com.ingsis.snippets.common.ErrorMessages;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -55,6 +56,11 @@ public class Snippet {
   @Enumerated(EnumType.STRING)
   @Column(name = "lint_status", nullable = false)
   private LintStatus lintStatus = LintStatus.PENDING;
+
+  /** Why the lint FAILED, as reported by the worker; {@code null} in any other status. */
+  @Nullable
+  @Column(name = "lint_error")
+  private String lintError;
 
   @Enumerated(EnumType.STRING)
   @Column(name = "format_status", nullable = false)
@@ -176,8 +182,20 @@ public class Snippet {
     return lintStatus;
   }
 
+  /** Sets the status and clears {@link #getLintError()}; use {@link #failLint} to keep one. */
   public void setLintStatus(LintStatus lintStatus) {
     this.lintStatus = lintStatus;
+    this.lintError = null;
+  }
+
+  /** Lint FAILED, with the worker's message when there is one. */
+  public void failLint(@Nullable String error) {
+    this.lintStatus = LintStatus.FAILED;
+    this.lintError = ErrorMessages.clean(error);
+  }
+
+  public @Nullable String getLintError() {
+    return lintError;
   }
 
   public FormatStatus getFormatStatus() {
@@ -216,6 +234,7 @@ public class Snippet {
   public void markLintPending(Instant requestedAt, int attempts, UUID taskId) {
     this.lintTaskId = taskId;
     this.lintStatus = LintStatus.PENDING;
+    this.lintError = null;
     this.lintRequestedAt = requestedAt;
     this.lintAttempts = attempts;
   }

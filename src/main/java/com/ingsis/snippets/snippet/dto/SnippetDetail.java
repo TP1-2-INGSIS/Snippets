@@ -10,7 +10,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Respuesta detallada de un snippet (§5). {@code sharedWith} solo se completa cuando quien pide es
- * {@code OWNER}; en otros casos es {@code null}.
+ * {@code OWNER}; en otros casos es {@code null}. {@code lintError} es el mensaje del worker cuando
+ * {@code lintStatus} es {@code FAILED} (si lo hubo); si no, {@code null}.
  */
 public record SnippetDetail(
     UUID id,
@@ -23,6 +24,7 @@ public record SnippetDetail(
     PermissionRole role,
     LintStatus lintStatus,
     List<SourceViolation> lintViolations,
+    @Nullable String lintError,
     @Nullable List<String> sharedWith,
     Instant createdAt,
     Instant updatedAt) {}

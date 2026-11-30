@@ -12,6 +12,7 @@ import com.ingsis.snippets.common.error.BadRequestException;
 import com.ingsis.snippets.common.error.DownstreamException;
 import com.ingsis.snippets.common.error.InvalidSnippetException;
 import com.ingsis.snippets.common.error.NotFoundException;
+import com.ingsis.snippets.common.error.ServiceUnavailableException;
 import com.ingsis.snippets.common.identity.CurrentUser;
 import com.ingsis.snippets.rules.model.RuleKind;
 import com.ingsis.snippets.rules.service.RulesService;
@@ -92,14 +93,14 @@ public class SnippetService {
       storage.create(snippet.getId(), content);
     } catch (RuntimeException ex) {
       snippets.delete(snippet);
-      throw new DownstreamException("Could not store content; snippet rolled back", ex);
+      throw unavailableOr(ex, "Could not store content; snippet rolled back");
     }
     try {
       permissions.grant(snippet.getId(), user.id(), PermissionRole.OWNER);
     } catch (RuntimeException ex) {
       removeContentQuietly(snippet.getId());
       snippets.delete(snippet);
-      throw new DownstreamException("Could not grant ownership; snippet rolled back", ex);
+      throw unavailableOr(ex, "Could not grant ownership; snippet rolled back");
     }
     return detail(snippet, content, PermissionRole.OWNER);
   }
@@ -247,6 +248,11 @@ public class SnippetService {
         .orElseThrow(() -> new NotFoundException("Snippet " + id + " not found"));
   }
 
+  /** An open circuit breaker stays a 503; any other failure becomes a 502 with context. */
+  private static RuntimeException unavailableOr(RuntimeException ex, String message) {
+    return ex instanceof ServiceUnavailableException ? ex : new DownstreamException(message, ex);
+  }
+
   private void removeContentQuietly(UUID id) {
     try {
       storage.remove(id);
@@ -276,6 +282,7 @@ public class SnippetService {
         role,
         s.getLintStatus(),
         s.getLintViolations(),
+        s.getLintError(),
         sharedWith,
         s.getCreatedAt(),
         s.getUpdatedAt());

@@ -54,6 +54,7 @@ class SnippetControllerTest {
         PermissionRole.OWNER,
         LintStatus.COMPLIANT,
         List.of(),
+        null,
         List.of("user-juan"),
         Instant.now(),
         Instant.now());

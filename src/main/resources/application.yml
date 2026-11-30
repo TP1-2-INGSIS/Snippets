@@ -11,6 +11,9 @@ spring:
   data:
     redis:
       url: ${REDIS_URL:redis://localhost:6379}
+      # Lettuce waits 60s per command by default; no command here blocks on purpose.
+      timeout: ${REDIS_TIMEOUT:5s}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
   jpa:
     open-in-view: false
     hibernate:
@@ -29,6 +32,12 @@ auth:
   jwks-uri: ${AUTH0_JWKS_URI:}
   header-identity-enabled: ${AUTH_HEADER_IDENTITY_ENABLED:false}
 
+# Token scopes: GET/HEAD need read:snippets, writes and code execution need write:snippets.
+# `report` (default) allows and logs/records the missing scope; `enforce` answers 403. See README.
+security:
+  scopes:
+    mode: ${AUTH_SCOPES_MODE:report}
+
 logging:
   pattern:
     level: "%5p [%X{requestId:-}]"
@@ -36,16 +45,61 @@ logging:
 server:
   port: ${PORT:8080}
 
+# Health (Actuator): only `health` is exposed, without details. Liveness = the process is alive;
+# readiness = readinessState + Postgres + Redis (never the downstream HTTP services). The security
+# chain permits /actuator/health/** without a token and denies every other /actuator path.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+      discovery:
+        enabled: false
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+      show-components: never
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db,redis
+
+# Shared secret sent as X-Internal-Token to Permission, Language and Assets (HTTP and the WebSocket
+# handshake). Startup fails if it is blank, unless INTERNAL_AUTH_ENABLED=false (tests/local only).
+internal-auth:
+  enabled: ${INTERNAL_AUTH_ENABLED:true}
+  token: ${INTERNAL_API_TOKEN:}
+
+# Downstream services: per-client timeouts, one circuit breaker per service and a retry of GETs
+# whose connection was refused. See README (Resiliencia).
 services:
   connect-timeout: ${SERVICES_CONNECT_TIMEOUT:2s}
-  # Must stay above Language Service's 5s execution limit.
-  read-timeout: ${SERVICES_READ_TIMEOUT:10s}
+  read-timeout: 5s
   language:
     url: ${LANGUAGE_SERVICE_URL:http://localhost:8082}
+    # >= Language's execution timeout (ingsis.execution.timeout, 10s) + 5s, so its 422
+    # EXECUTION_TIMEOUT arrives before we give up.
+    read-timeout: ${SERVICES_LANGUAGE_READ_TIMEOUT:15s}
   permission:
     url: ${PERMISSION_SERVICE_URL:http://localhost:8081}
+    # User search goes to Auth0 (worst case ~14s inside Permission).
+    read-timeout: ${SERVICES_PERMISSION_READ_TIMEOUT:15s}
   assets:
     url: ${ASSETS_SERVICE_URL:http://localhost:8083}
+    read-timeout: ${SERVICES_ASSETS_READ_TIMEOUT:10s}
+  circuit-breaker:
+    enabled: ${SERVICES_CIRCUIT_BREAKER_ENABLED:true}
+    failure-rate-threshold: 50
+    sliding-window-size: 10
+    minimum-number-of-calls: 5
+    wait-in-open-state: ${SERVICES_CIRCUIT_BREAKER_OPEN_WAIT:30s}
+    half-open-calls: 3
+  retry:
+    get-max-attempts: 2
+    backoff: 200ms
 
 # SNIP-4 (D3): donde vive el contenido de los snippets. `database` (default) = columna `content`;
 # `assets` = Assets service (blob). En `assets` el migrador mueve las filas viejas al arrancar.
@@ -91,3 +145,5 @@ redis:
   metrics:
     enabled: ${REDIS_METRICS_ENABLED:true}
     interval: ${REDIS_METRICS_INTERVAL:30s}
+    # Dead-letter stream of language-worker (XLEN reported as deadLetterLength).
+    dead-letter-stream: ${REDIS_STREAM_DEAD_LETTER:tasks:printscript:dead}

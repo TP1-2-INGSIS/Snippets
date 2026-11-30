@@ -8,7 +8,7 @@ plugins {
 }
 
 group = 'com.ingsis'
-version = '0.0.1-SNAPSHOT'
+version = '1.1.0'
 
 java {
 	toolchain {
@@ -30,8 +30,11 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-oauth2-resource-server'
 	implementation 'org.springframework.boot:spring-boot-starter-data-redis'
 	implementation 'org.springframework.boot:spring-boot-starter-flyway'
+	implementation 'org.springframework.boot:spring-boot-starter-actuator'
 	implementation 'org.flywaydb:flyway-database-postgresql'
 	implementation 'com.newrelic.agent.java:newrelic-api:8.25.0'
+	// Circuit breakers towards Language, Permission and Assets (core module, used programmatically).
+	implementation 'io.github.resilience4j:resilience4j-circuitbreaker:2.4.0'
 	runtimeOnly 'org.postgresql:postgresql'
 
 	testImplementation 'org.springframework.boot:spring-boot-starter-test'

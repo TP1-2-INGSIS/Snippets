@@ -184,4 +184,14 @@ class RestPermissionClientTest {
         .isInstanceOf(DownstreamException.class)
         .hasMessage("Permission Service responded 500");
   }
+
+  @Test
+  void everyCallCarriesTheInternalToken() {
+    server.stubFor(
+        get(urlPathEqualTo("/permissions/check"))
+            .withHeader("X-Internal-Token", equalTo(WireMockClients.INTERNAL_TOKEN))
+            .willReturn(okJson("{\"allowed\":true,\"role\":\"OWNER\"}")));
+
+    assertThat(client.check("user-ana", SNIPPET, PermissionAction.READ).allowed()).isTrue();
+  }
 }

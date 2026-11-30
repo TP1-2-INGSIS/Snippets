@@ -391,6 +391,29 @@ class SnippetServiceTest {
   }
 
   @Test
+  void createKeepsA503WhenABreakerIsOpenAfterRollingBack() {
+    stubValidAndLint();
+    org.mockito.BDDMockito.willThrow(
+            new com.ingsis.snippets.common.error.ServiceUnavailableException("assets open"))
+        .given(storage)
+        .create(any(), any());
+
+    assertThatThrownBy(() -> service.create(ana, "Hola", null, "printscript", "1.1", "x"))
+        .isInstanceOf(com.ingsis.snippets.common.error.ServiceUnavailableException.class)
+        .hasMessage("assets open");
+    verify(snippets).delete(any(Snippet.class));
+
+    org.mockito.BDDMockito.willDoNothing().given(storage).create(any(), any());
+    org.mockito.BDDMockito.willThrow(
+            new com.ingsis.snippets.common.error.ServiceUnavailableException("perm open"))
+        .given(permissions)
+        .grant(any(), any(), any());
+    assertThatThrownBy(() -> service.create(ana, "Hola", null, "printscript", "1.1", "x"))
+        .isInstanceOf(com.ingsis.snippets.common.error.ServiceUnavailableException.class)
+        .hasMessage("perm open");
+  }
+
+  @Test
   void createRemovesStoredContentWhenGrantFails() {
     stubValidAndLint();
     org.mockito.BDDMockito.willThrow(new DownstreamException("perm down", null))

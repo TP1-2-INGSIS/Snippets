@@ -21,7 +21,9 @@ import static org.mockito.Mockito.verify;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.ingsis.snippets.clients.ClientsConfiguration;
+import com.ingsis.snippets.clients.InternalToken;
 import com.ingsis.snippets.clients.ServicesProperties;
+import com.ingsis.snippets.clients.WireMockClients;
 import com.ingsis.snippets.common.error.DownstreamException;
 import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.snippet.repository.SnippetRepository;
@@ -64,12 +66,15 @@ class AssetSnippetStorageTest {
   void setUp() {
     ASSETS.resetAll();
     snippets = mock(SnippetRepository.class);
-    ServicesProperties.Endpoint endpoint = new ServicesProperties.Endpoint(ASSETS.baseUrl());
     ServicesProperties properties =
-        new ServicesProperties(
-            endpoint, endpoint, endpoint, Duration.ofSeconds(1), Duration.ofSeconds(2));
+        WireMockClients.properties(ASSETS.baseUrl(), Duration.ofSeconds(2));
     RestClient client =
-        ClientsConfiguration.restClient(RestClient.builder(), properties.assets(), properties);
+        ClientsConfiguration.restClient(
+            RestClient.builder(),
+            properties.assets(),
+            properties,
+            InternalToken.of(WireMockClients.INTERNAL_TOKEN),
+            WireMockClients.breakers().assets());
     PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
     given(transactions.getTransaction(any())).willReturn(new SimpleTransactionStatus());
     storage = new AssetSnippetStorage(client, snippets, transactions);

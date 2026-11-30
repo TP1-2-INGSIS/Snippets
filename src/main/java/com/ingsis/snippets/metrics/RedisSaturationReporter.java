@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Properties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.redis.connection.stream.PendingMessagesSummary;
 import org.springframework.data.redis.core.RedisCallback;
@@ -15,8 +16,9 @@ import org.springframework.stereotype.Component;
 
 /**
  * Reports Redis saturation as one {@code RedisSaturation} custom event per run: memory, stream
- * lengths and pending entries of the consumer groups. Never throws: a failing run is logged (WARN
- * once per failure streak, DEBUG afterwards) and the next tick tries again.
+ * lengths (tasks, results and the workers' dead-letter stream) and pending entries of the consumer
+ * groups. Never throws: a failing run is logged (WARN once per failure streak, DEBUG afterwards)
+ * and the next tick tries again.
  */
 @Component
 @ConditionalOnProperty(name = "redis.metrics.enabled", havingValue = "true", matchIfMissing = true)
@@ -34,13 +36,20 @@ public class RedisSaturationReporter {
 
   private final MetricsRecorder recorder;
 
+  private final String deadLetterStream;
+
   private boolean failing;
 
   public RedisSaturationReporter(
-      StringRedisTemplate redis, TasksProperties properties, MetricsRecorder recorder) {
+      StringRedisTemplate redis,
+      TasksProperties properties,
+      MetricsRecorder recorder,
+      @Value("${redis.metrics.dead-letter-stream:tasks:printscript:dead}")
+          String deadLetterStream) {
     this.redis = redis;
     this.properties = properties;
     this.recorder = recorder;
+    this.deadLetterStream = deadLetterStream;
   }
 
   @Scheduled(
@@ -74,6 +83,8 @@ public class RedisSaturationReporter {
     }
     event.put("tasksStreamLength", length(properties.stream()));
     event.put("resultsStreamLength", length(properties.resultsStream()));
+    // Tasks the workers gave up on (XLEN; a missing stream is 0).
+    event.put("deadLetterLength", length(deadLetterStream));
     event.put("tasksPending", pending(properties.stream(), WORKERS_GROUP));
     event.put("resultsPending", pending(properties.resultsStream(), properties.resultsGroup()));
     return event;

@@ -120,7 +120,7 @@ public class SnippetTestService {
             test.getInputs(),
             test.getExpectedOutputs());
     TestStatus status = result.passed() ? TestStatus.PASSED : TestStatus.FAILED;
-    test.recordRun(status);
+    test.recordRun(status, result.error() == null ? null : result.error().message());
     tests.save(test);
     return new TestRunResult(
         testId, status, result.expectedOutputs(), result.actualOutputs(), result.error());

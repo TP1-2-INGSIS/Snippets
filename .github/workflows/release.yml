@@ -1,0 +1,68 @@
+name: Release
+
+# Push a SemVer tag (vX.Y.Z) on a commit that is already on main: the image deployed to prod
+# (IMAGE:<sha7>) is re-tagged as IMAGE:<X.Y.Z> without rebuilding, and a GitHub Release with
+# generated notes is created. See README (Releases).
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    name: Tag image & publish release
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_BASE: ghcr.io/tp1-2-ingsis/snippet-service
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check the tag is SemVer and on main
+        id: tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not vX.Y.Z"
+            exit 1
+          fi
+          COMMIT="$(git rev-parse "$GITHUB_REF_NAME^{commit}")"
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$COMMIT" origin/main; then
+            echo "::error::$GITHUB_REF_NAME ($COMMIT) is not on main: promote dev to main first, then tag a commit of main"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "sha7=${COMMIT::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Re-tag the main image with the version
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          SHA7: ${{ steps.tag.outputs.sha7 }}
+        run: |
+          if ! docker buildx imagetools inspect "$IMAGE_BASE:$SHA7" > /dev/null 2>&1; then
+            echo "::error::$IMAGE_BASE:$SHA7 does not exist: wait for the main pipeline of that commit to publish it"
+            exit 1
+          fi
+          docker buildx imagetools create -t "$IMAGE_BASE:$VERSION" "$IMAGE_BASE:$SHA7"
+          echo "Tagged $IMAGE_BASE:$SHA7 as $IMAGE_BASE:$VERSION"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes --verify-tag
