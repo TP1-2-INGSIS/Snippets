@@ -36,6 +36,28 @@ logging:
 server:
   port: ${PORT:8080}
 
+# Health (Actuator): only `health` is exposed, without details. Liveness = the process is alive;
+# readiness = readinessState + Postgres + Redis (never the downstream HTTP services). The security
+# chain permits /actuator/health/** without a token and denies every other /actuator path.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+      discovery:
+        enabled: false
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+      show-components: never
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db,redis
+
 services:
   connect-timeout: ${SERVICES_CONNECT_TIMEOUT:2s}
   # Must stay above Language Service's 5s execution limit.

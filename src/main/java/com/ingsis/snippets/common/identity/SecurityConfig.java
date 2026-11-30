@@ -34,6 +34,7 @@ import org.springframework.security.oauth2.server.resource.web.DefaultBearerToke
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.ObjectMapper;
 
@@ -98,6 +99,7 @@ class SecurityConfig {
   SecurityFilterChain securityFilterChain(HttpSecurity http, ObjectMapper objectMapper)
       throws Exception {
     AuthenticationEntryPoint entryPoint = entryPoint(objectMapper);
+    AccessDeniedHandler accessDenied = accessDeniedHandler(objectMapper);
     http.csrf(AbstractHttpConfigurer::disable)
         .cors(AbstractHttpConfigurer::disable)
         .formLogin(AbstractHttpConfigurer::disable)
@@ -107,12 +109,18 @@ class SecurityConfig {
         .authorizeHttpRequests(auth ->
             auth.requestMatchers("/error", "/actuator/health", "/actuator/health/**")
                 .permitAll()
+                // Only health is public (nginx exposes it as /api/actuator/health): any other
+                // actuator path stays closed even if more endpoints get exposed by config.
+                .requestMatchers("/actuator", "/actuator/**")
+                .denyAll()
                 .anyRequest()
                 .authenticated())
-        .exceptionHandling(e -> e.authenticationEntryPoint(entryPoint));
+        .exceptionHandling(
+            e -> e.authenticationEntryPoint(entryPoint).accessDeniedHandler(accessDenied));
     if (jwtConfigured()) {
       http.oauth2ResourceServer(o ->
           o.authenticationEntryPoint(entryPoint)
+              .accessDeniedHandler(accessDenied)
               .bearerTokenResolver(bearerTokenResolver())
               .jwt(Customizer.withDefaults()));
     }
@@ -186,6 +194,17 @@ class SecurityConfig {
               : "Invalid or expired token";
       objectMapper.writeValue(
           response.getOutputStream(), ApiError.of(ErrorCode.UNAUTHENTICATED, message));
+    };
+  }
+
+  /** 403 with the common error body (D03), for an identified caller that may not go there. */
+  private static AccessDeniedHandler accessDeniedHandler(ObjectMapper objectMapper) {
+    return (request, response, ex) -> {
+      response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+      response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+      response.setCharacterEncoding("UTF-8");
+      objectMapper.writeValue(
+          response.getOutputStream(), ApiError.of(ErrorCode.FORBIDDEN, "Access denied"));
     };
   }
 

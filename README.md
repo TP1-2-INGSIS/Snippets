@@ -95,6 +95,22 @@ lo devuelve en el header de la respuesta y lo reenvía en todas las llamadas sal
 Permissions y Assets, y en el handshake WebSocket hacia Language (`/run` y `/tests/{id}/run`). No viaja
 en las tareas de Redis (`TaskEvent` es contrato con Language; los hilos de Redis no tienen request).
 
+## Health (Actuator)
+
+Solo se expone el endpoint `health`, en el mismo puerto 8080 y sin autenticación (ni JWT ni
+`X-User-Id`). No muestra detalles ni componentes: la respuesta es solo `{"status":"UP"}` (o `DOWN`
+con HTTP 503).
+
+| Path | Qué chequea |
+|---|---|
+| `/actuator/health/liveness` | Que el proceso esté vivo (`livenessState`). Es el que usa el healthcheck de Swarm |
+| `/actuator/health/readiness` | `readinessState` + PostgreSQL (`db`) + Redis (`redis`). Nunca incluye Language, Permission ni Assets (evita fallas en cascada) |
+| `/actuator/health` | Estado agregado |
+
+Como nginx reenvía `/api/*` a este servicio, desde afuera quedan en `/api/actuator/health/**`.
+Cualquier otro path bajo `/actuator` (incluido `/actuator` mismo) responde 401/403 aunque alguien
+exponga más endpoints por configuración: la cadena de seguridad solo deja pasar `health`.
+
 ## Autenticación
 
 Los endpoints requieren un access token de Auth0 (`Authorization: Bearer <jwt>`). Se valida la
