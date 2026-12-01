@@ -122,11 +122,39 @@ Las extensiones de archivo para la descarga se configuran en `application.yml`
 
 ## Request id (`X-Request-ID`)
 
-nginx manda `X-Request-ID` en cada request. Snippets lo lee (si falta o no es `[A-Za-z0-9._-]{1,128}`
+nginx manda `X-Request-ID` en cada request. Snippets lo lee (si falta o no es `[A-Za-z0-9._-]{8,64}`
 genera un UUID), lo pone en el MDC como `requestId` (aparece en cada línea de log: `%5p [%X{requestId:-}]`),
 lo devuelve en el header de la respuesta y lo reenvía en todas las llamadas salientes a Language,
 Permissions y Assets, y en el handshake WebSocket hacia Language (`/run` y `/tests/{id}/run`). No viaja
-en las tareas de Redis (`TaskEvent` es contrato con Language; los hilos de Redis no tienen request).
+en las tareas de Redis como campo (nullable) `requestId` del `TaskEvent` publicado en
+`tasks:printscript` (null cuando no hay request, p. ej. el reaper).
+
+## Logs de eventos de negocio
+
+Decisión del responsable del proyecto: se loguean en INFO los eventos de negocio (no las lecturas)
+con el formato `<evento> clave=valor clave=valor` (evento en minúsculas con puntos), y los ids
+también van en el MDC, que el agente de New Relic reenvía como atributos del log. Nunca se loguea
+contenido de snippets, tokens, JSON de reglas ni inputs/outputs de tests.
+
+Claves MDC: `requestId`, `userId` (el `sub` de Auth0), `snippetId`, `taskId`, `taskType`. Se limpian
+siempre al terminar el request / el mensaje del consumidor / el log del WebSocket.
+
+| Evento | Claves del mensaje | Dónde |
+| --- | --- | --- |
+| `snippet.created` | snippetId, language, version, sizeBytes | `SnippetService.create` (editor y archivo) |
+| `snippet.updated` | snippetId, contentChanged, changedFields | `SnippetService.update` |
+| `snippet.deleted` | snippetId | `SnippetService.delete` |
+| `snippet.shared` | snippetId, targetUserId, role | `SharingService.share` |
+| `rules.updated` | language, kind, queuedTasks | `RuleApplier.saveAndEnqueue` |
+| `task.result.applied` | snippetId, taskId, type, status, attempts, latencyMs | `ResultProcessor` |
+| `format.applied` | snippetId, taskId, changed, lintRequeued | `ResultProcessor.applyFormat` |
+| `test.run.finished` | snippetId, testId, result (PASSED/FAILED) | run sincrónico, WebSocket y resultado asíncrono |
+| `run.session.finished` | snippetId, closeCode, durationMs | `RunHandler` y `TestRunHandler` |
+| `task.result.stale` (DEBUG) | snippetId, taskId, type | `ResultProcessor` |
+
+(No existe un endpoint para dejar de compartir, así que no hay `snippet.unshared`.)
+
+Ejemplo en New Relic: `SELECT * FROM Log WHERE requestId = '<id>'` (o `WHERE snippetId = '<uuid>'`).
 
 ## Autenticación entre servicios (`X-Internal-Token`)
 

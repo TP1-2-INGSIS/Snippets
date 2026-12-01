@@ -14,6 +14,7 @@ import com.ingsis.snippets.common.error.InvalidSnippetException;
 import com.ingsis.snippets.common.error.NotFoundException;
 import com.ingsis.snippets.common.error.ServiceUnavailableException;
 import com.ingsis.snippets.common.identity.CurrentUser;
+import com.ingsis.snippets.common.logging.LogContext;
 import com.ingsis.snippets.rules.model.RuleKind;
 import com.ingsis.snippets.rules.service.RulesService;
 import com.ingsis.snippets.snippet.dto.SnippetDetail;
@@ -25,6 +26,8 @@ import com.ingsis.snippets.snippet.model.Relation;
 import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.snippet.repository.SnippetRepository;
 import com.ingsis.snippets.snippet.storage.SnippetStorage;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
@@ -39,6 +42,9 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class SnippetService {
+
+  private static final org.slf4j.Logger log =
+      org.slf4j.LoggerFactory.getLogger(SnippetService.class);
 
   private final SnippetRepository snippets;
 
@@ -102,6 +108,16 @@ public class SnippetService {
       snippets.delete(snippet);
       throw unavailableOr(ex, "Could not grant ownership; snippet rolled back");
     }
+    LogContext.info(
+        log,
+        "snippet.created snippetId=%s language=%s version=%s sizeBytes=%d"
+            .formatted(
+                snippet.getId(),
+                languageId,
+                version,
+                content.getBytes(StandardCharsets.UTF_8).length),
+        LogContext.SNIPPET_ID,
+        snippet.getId());
     return detail(snippet, content, PermissionRole.OWNER);
   }
 
@@ -166,26 +182,32 @@ public class SnippetService {
     Snippet snippet = loadForUpdate(id);
 
     boolean contentChanged = false;
+    List<String> changedFields = new ArrayList<>();
     String newContent = request.content();
     if (request.name() != null) {
       snippet.setName(request.name());
+      changedFields.add("name");
     }
     if (request.description() != null) {
       if (request.description().isBlank()) {
         throw BadRequestException.invalidField("description", "must not be blank");
       }
       snippet.setDescription(request.description());
+      changedFields.add("description");
     }
     if (request.language() != null) {
       snippet.setLanguage(request.language());
       contentChanged = true;
+      changedFields.add("language");
     }
     if (request.version() != null) {
       snippet.setVersion(request.version());
       contentChanged = true;
+      changedFields.add("version");
     }
     if (newContent != null) {
       contentChanged = true;
+      changedFields.add("content");
     }
 
     String content = newContent;
@@ -213,6 +235,12 @@ public class SnippetService {
     if (contentChanged) {
       events.publishEvent(new SnippetContentChanged(snippet.getId()));
     }
+    LogContext.info(
+        log,
+        "snippet.updated snippetId=%s contentChanged=%s changedFields=%s"
+            .formatted(snippet.getId(), contentChanged, changedFields),
+        LogContext.SNIPPET_ID,
+        snippet.getId());
     return detail(snippet, content != null ? content : storage.get(id), role);
   }
 
@@ -222,6 +250,7 @@ public class SnippetService {
     Snippet snippet = loadForUpdate(id);
     storage.remove(id); // si Assets falla no se borra nada y se puede reintentar
     snippets.delete(snippet);
+    LogContext.info(log, "snippet.deleted snippetId=" + id, LogContext.SNIPPET_ID, id);
     try {
       permissions.deleteAll(id);
     } catch (RuntimeException ex) {

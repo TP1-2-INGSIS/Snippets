@@ -3,6 +3,7 @@ package com.ingsis.snippets.run;
 import com.ingsis.snippets.clients.permission.PermissionAction;
 import com.ingsis.snippets.clients.permission.PermissionCheck;
 import com.ingsis.snippets.clients.permission.PermissionClient;
+import com.ingsis.snippets.common.logging.LogContext;
 import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.snippet.repository.SnippetRepository;
 import com.ingsis.snippets.snippet.storage.SnippetStorage;
@@ -86,6 +87,20 @@ class RunHandler extends TextWebSocketHandler {
 
   @Override
   public void afterConnectionEstablished(WebSocketSession raw) throws Exception {
+    Map<String, Object> attrs = raw.getAttributes();
+    try (LogContext.Scope ignored =
+        LogContext.with(
+            LogContext.USER_ID,
+            attrs.get(RunWebSocketConfig.ATTR_USER),
+            LogContext.SNIPPET_ID,
+            attrs.get(RunWebSocketConfig.ATTR_SNIPPET),
+            com.ingsis.snippets.common.requestid.RequestId.MDC_KEY,
+            attrs.get(RunWebSocketConfig.ATTR_REQUEST_ID))) {
+      establish(raw);
+    }
+  }
+
+  private void establish(WebSocketSession raw) throws Exception {
     WebSocketSession ui =
         new ConcurrentWebSocketSessionDecorator(raw, SEND_TIME_LIMIT_MS, SEND_BUFFER_LIMIT_BYTES);
     Relay relay = new Relay(ui);
@@ -166,6 +181,7 @@ class RunHandler extends TextWebSocketHandler {
   private final class Relay {
 
     private final WebSocketSession ui;
+    private final long startNanos = System.nanoTime();
     private final AtomicBoolean closed = new AtomicBoolean();
     private volatile @Nullable WebSocketSession language;
     private volatile @Nullable ScheduledFuture<?> idle;
@@ -242,6 +258,14 @@ class RunHandler extends TextWebSocketHandler {
         pending.cancel(false);
       }
       relays.values().remove(this);
+      LogContext.runSessionFinished(
+          LOG,
+          ui.getAttributes(),
+          RunWebSocketConfig.ATTR_USER,
+          RunWebSocketConfig.ATTR_SNIPPET,
+          RunWebSocketConfig.ATTR_REQUEST_ID,
+          status.getCode(),
+          startNanos);
       closeQuietly(language, status.getCode() == 1008 ? CloseStatus.NORMAL : status);
       closeQuietly(ui, status);
     }

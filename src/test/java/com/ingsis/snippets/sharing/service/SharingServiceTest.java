@@ -60,6 +60,17 @@ class SharingServiceTest {
   }
 
   @Test
+  void loggedTargetUserIdIsSanitized() {
+    assertThat(SharingService.loggableUserId("auth0|abc123")).isEqualTo("auth0|abc123");
+    assertThat(SharingService.loggableUserId("abcDEF@clients")).isEqualTo("abcDEF@clients");
+    assertThat(SharingService.loggableUserId("ana@mail.com")).isEqualTo("redacted");
+    assertThat(SharingService.loggableUserId("x\nFAKE log line")).isEqualTo("invalid");
+    assertThat(SharingService.loggableUserId("with space")).isEqualTo("invalid");
+    assertThat(SharingService.loggableUserId("a".repeat(129))).isEqualTo("invalid");
+    assertThat(SharingService.loggableUserId(null)).isEqualTo("invalid");
+  }
+
+  @Test
   void shareWithoutSharePermissionDoesNotGrant() {
     UUID id = UUID.randomUUID();
     given(authorization.require(ana, id, PermissionAction.SHARE))

@@ -78,6 +78,7 @@ public class RuleApplier {
       CurrentUser user, String languageId, RuleKind kind, JsonNode config) {
     RuleConfigResponse saved = rules.save(user, languageId, kind, config);
     int queued = enqueue(user, languageId, kind, saved.config());
+    log.info("rules.updated language={} kind={} queuedTasks={}", languageId, kind, queued);
     return new RuleApplyResponse(languageId, kind, saved.config(), queued);
   }
 
