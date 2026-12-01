@@ -50,6 +50,10 @@ public class Snippet {
   @Column(name = "formatted_content")
   private String formattedContent;
 
+  @Nullable
+  @Column(name = "formatted_source_hash", length = 64)
+  private String formattedSourceHash;
+
   @Column(name = "owner_id", nullable = false)
   private String ownerId;
 
@@ -174,6 +178,14 @@ public class Snippet {
     this.formattedContent = formattedContent;
   }
 
+  public @Nullable String getFormattedSourceHash() {
+    return formattedSourceHash;
+  }
+
+  public void setFormattedSourceHash(@Nullable String formattedSourceHash) {
+    this.formattedSourceHash = formattedSourceHash;
+  }
+
   public String getOwnerId() {
     return ownerId;
   }
@@ -245,6 +257,16 @@ public class Snippet {
     this.formatStatus = FormatStatus.PENDING;
     this.formatRequestedAt = requestedAt;
     this.formatAttempts = attempts;
+  }
+
+  /**
+   * Deja stale cualquier FORMAT en vuelo: le asigna un {@code formatTaskId} nuevo que ninguna tarea
+   * encolada tiene, así el resultado que llegue después se descarta con ACK (ver {@code
+   * ResultProcessor.isStale}) y no guarda un formateado hecho con contenido, lenguaje o versión
+   * anteriores. No puede ser {@code null}: {@code isStale} trata {@code null} como "no stale".
+   */
+  public void invalidatePendingFormat() {
+    this.formatTaskId = UUID.randomUUID();
   }
 
   public List<SourceViolation> getLintViolations() {

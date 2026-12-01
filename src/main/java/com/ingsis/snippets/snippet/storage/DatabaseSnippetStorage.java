@@ -2,6 +2,7 @@ package com.ingsis.snippets.snippet.storage;
 
 import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.snippet.repository.SnippetRepository;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -41,6 +42,28 @@ class DatabaseSnippetStorage implements SnippetStorage {
   @Override
   public void remove(UUID snippetId) {
     // nada que borrar aparte de la fila
+  }
+
+  @Override
+  public void saveFormatted(UUID snippetId, String formatted) {
+    Snippet snippet = require(snippetId);
+    snippet.setFormattedContent(formatted);
+    snippets.save(snippet);
+  }
+
+  @Override
+  public Optional<String> getFormatted(UUID snippetId) {
+    return Optional.ofNullable(require(snippetId).getFormattedContent());
+  }
+
+  @Override
+  public void removeFormatted(UUID snippetId) {
+    snippets
+        .findById(snippetId)
+        .ifPresent(s -> {
+          s.setFormattedContent(null);
+          snippets.save(s);
+        });
   }
 
   private Snippet require(UUID snippetId) {

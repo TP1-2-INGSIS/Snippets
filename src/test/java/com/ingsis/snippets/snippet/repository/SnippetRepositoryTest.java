@@ -57,6 +57,7 @@ class SnippetRepositoryTest {
     assertThat(found.getFormattedContent()).isEqualTo("formatted");
     assertThat(found.getContent()).isEqualTo("content of Hola mundo");
 
+    found.setFormattedSourceHash("a".repeat(64));
     found.setFormattedContent(null);
     snippets.saveAndFlush(found);
     assertThat(snippets.findById(hola).orElseThrow().getFormattedContent()).isNull();
