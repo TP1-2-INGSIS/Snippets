@@ -118,7 +118,9 @@ public class ResultProcessor {
   private void applyFormat(Snippet snippet, TaskResultEvent result) {
     if (result.effectiveStatus() == ResultStatus.OK && result.formattedContent() != null) {
       storage.saveFormatted(snippet.getId(), result.formattedContent());
-      snippet.setFormattedSourceHash(result.contentHash());
+      snippet.setFormattedSourceHash(
+          ContentHash.formattedGuard(
+              snippet.getLanguage(), snippet.getVersion(), result.contentHash()));
       snippet.setFormatStatus(FormatStatus.DONE);
     } else {
       snippet.setFormatStatus(FormatStatus.FAILED);

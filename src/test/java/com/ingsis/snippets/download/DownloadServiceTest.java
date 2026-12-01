@@ -111,6 +111,10 @@ class DownloadServiceTest {
     return snippet;
   }
 
+  private static String guard(String version) {
+    return ContentHash.formattedGuard("printscript", version, ContentHash.sha256("from-storage"));
+  }
+
   private void stubOnTheFly() {
     var ownerRules = new ObjectMapper().readTree("{}");
     given(rules.get(any(CurrentUser.class), eq("printscript"), eq(RuleKind.FORMAT)))
@@ -122,7 +126,7 @@ class DownloadServiceTest {
   @Test
   void formattedDownloadUsesTheStoredBlobWhenTheHashMatchesWithoutCallingLanguage() {
     UUID id = UUID.randomUUID();
-    withHash(id, ContentHash.sha256("from-storage"));
+    withHash(id, guard("1.1"));
     given(storage.getFormatted(id)).willReturn(Optional.of("println(1);\n"));
 
     DownloadContent result = service.download(downloader, id, true);
@@ -133,7 +137,7 @@ class DownloadServiceTest {
 
   @Test
   void formattedDownloadFormatsOnTheFlyWhenTheHashDiffersOrIsNull() {
-    for (String hash : new String[] {ContentHash.sha256("other"), null}) {
+    for (String hash : new String[] {guard("1.0"), ContentHash.sha256("other"), null}) {
       UUID id = UUID.randomUUID();
       withHash(id, hash);
       stubOnTheFly();
@@ -144,9 +148,35 @@ class DownloadServiceTest {
   }
 
   @Test
-  void formattedDownloadFormatsOnTheFlyWhenTheHashMatchesButThereIsNoBlob() {
+  void formattedDownloadFormatsOnTheFlyWhenTheStatusIsPendingOrFailed() {
+    for (com.ingsis.snippets.snippet.model.FormatStatus status :
+        new com.ingsis.snippets.snippet.model.FormatStatus[] {
+          com.ingsis.snippets.snippet.model.FormatStatus.PENDING,
+          com.ingsis.snippets.snippet.model.FormatStatus.FAILED
+        }) {
+      UUID id = UUID.randomUUID();
+      withHash(id, guard("1.1")).setFormatStatus(status);
+      stubOnTheFly();
+
+      assertThat(service.download(downloader, id, true).content()).isEqualTo("on-the-fly");
+      verify(storage, never()).getFormatted(id);
+    }
+  }
+
+  @Test
+  void formattedDownloadFormatsOnTheFlyWhenReadingTheBlobFails() {
     UUID id = UUID.randomUUID();
-    withHash(id, ContentHash.sha256("from-storage"));
+    withHash(id, guard("1.1"));
+    given(storage.getFormatted(id)).willThrow(new RuntimeException("assets down"));
+    stubOnTheFly();
+
+    assertThat(service.download(downloader, id, true).content()).isEqualTo("on-the-fly");
+  }
+
+  @Test
+  void formattedDownloadFormatsOnTheFlyWhenHashMatchesButThereIsNoBlob() {
+    UUID id = UUID.randomUUID();
+    withHash(id, guard("1.1"));
     given(storage.getFormatted(id)).willReturn(Optional.empty());
     stubOnTheFly();
 
@@ -157,7 +187,7 @@ class DownloadServiceTest {
   void originalDownloadIgnoresStoredFormattedContent() {
     UUID id = UUID.randomUUID();
     Snippet snippet = ownedByAna(id);
-    snippet.setFormattedSourceHash(ContentHash.sha256("from-storage"));
+    snippet.setFormattedSourceHash(guard("1.1"));
     given(authorization.require(downloader, id, PermissionAction.READ))
         .willReturn(PermissionRole.READ);
     given(snippets.findById(id)).willReturn(Optional.of(snippet));

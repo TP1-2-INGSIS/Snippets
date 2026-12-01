@@ -204,7 +204,9 @@ class AssetsModeIntegrationTest {
     assertThat(reloaded.getFormattedContent()).isNull();
     assertThat(reloaded.getContent()).isNull();
     assertThat(reloaded.getFormattedSourceHash())
-        .isEqualTo(com.ingsis.snippets.tasks.ContentHash.sha256(original));
+        .isEqualTo(
+            com.ingsis.snippets.tasks.ContentHash.formattedGuard(
+                "printscript", "1.1", com.ingsis.snippets.tasks.ContentHash.sha256(original)));
   }
 
   @Test

@@ -251,6 +251,22 @@ class SnippetServiceTest {
   }
 
   @Test
+  void updateRejectedByValidationDoesNotRemoveTheFormattedBlob() {
+    UUID id = UUID.randomUUID();
+    Snippet existing = snippet(id);
+    given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
+    given(snippets.findById(id)).willReturn(Optional.of(existing));
+    given(language.validate(any(), any(), any()))
+        .willReturn(new ValidationResult(false, List.of(new SourceError("syntax", "bad", 1, 1))));
+
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> service.update(ana, id, new UpdateSnippetRequest(null, null, null, null, "bad(")))
+        .isInstanceOf(InvalidSnippetException.class);
+
+    verify(storage, never()).removeFormatted(any());
+  }
+
+  @Test
   void updateSucceedsEvenIfRemovingTheFormattedBlobFails() {
     UUID id = UUID.randomUUID();
     Snippet existing = snippet(id);
