@@ -194,6 +194,7 @@ public class SnippetService {
         content = storage.get(id); // cambió solo language o version
       }
       snippet.setFormattedSourceHash(null);
+      snippet.invalidatePendingFormat();
       snippet.setFormatStatus(com.ingsis.snippets.snippet.model.FormatStatus.DONE);
       validate(snippet.getLanguage(), content, snippet.getVersion());
       List<SourceError> violations =

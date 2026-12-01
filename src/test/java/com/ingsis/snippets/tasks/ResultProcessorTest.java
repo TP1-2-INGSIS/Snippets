@@ -243,6 +243,18 @@ class ResultProcessorTest {
   }
 
   @Test
+  void anInFlightFormatBecomesStaleWhenTheSnippetIsInvalidated() {
+    // un update de solo versión invalida el FORMAT en vuelo (task FORMAT_TASK)
+    snippet.setFormattedSourceHash(null);
+    snippet.invalidatePendingFormat();
+
+    assertThat(processor.apply(result(TaskType.FORMAT, ResultStatus.OK, null, "pretty"))).isFalse();
+
+    verify(storage, org.mockito.Mockito.never()).saveFormatted(any(), any());
+    assertThat(snippet.getFormattedSourceHash()).isNull();
+  }
+
+  @Test
   void aFailingSaveFormattedPropagatesAndLeavesNoNewStateBehind() {
     snippet.setFormatStatus(FormatStatus.PENDING);
     org.mockito.Mockito.doThrow(new RuntimeException("assets down"))

@@ -259,6 +259,16 @@ public class Snippet {
     this.formatAttempts = attempts;
   }
 
+  /**
+   * Deja stale cualquier FORMAT en vuelo: le asigna un {@code formatTaskId} nuevo que ninguna tarea
+   * encolada tiene, así el resultado que llegue después se descarta con ACK (ver {@code
+   * ResultProcessor.isStale}) y no guarda un formateado hecho con contenido, lenguaje o versión
+   * anteriores. No puede ser {@code null}: {@code isStale} trata {@code null} como "no stale".
+   */
+  public void invalidatePendingFormat() {
+    this.formatTaskId = UUID.randomUUID();
+  }
+
   public List<SourceViolation> getLintViolations() {
     return lintViolations;
   }

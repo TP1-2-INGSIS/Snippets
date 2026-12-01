@@ -247,7 +247,9 @@ class SnippetServiceTest {
     service.update(ana, id, new UpdateSnippetRequest(null, null, null, null, "println(2);"));
 
     assertThat(existing.getFormattedSourceHash()).isNull();
-    verify(storage).removeFormatted(id);
+    org.mockito.InOrder order = org.mockito.Mockito.inOrder(storage);
+    order.verify(storage).save(id, "println(2);");
+    order.verify(storage).removeFormatted(id);
   }
 
   @Test
