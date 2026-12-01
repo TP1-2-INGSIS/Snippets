@@ -77,8 +77,8 @@ Con `SNIPPET_STORAGE=assets` el contenido se guarda en `/v1/assets/{snippetId}` 
 queda en `NULL` (Snippets conserva solo la metadata). Las filas viejas se migran al arrancar o, si
 no, al leerlas (si Assets responde 404 y la columna tiene texto, se sirve y se sube en el momento).
 El formateado es un segundo blob en Assets con id derivado (UUID v3) del snippet; la base guarda solo
-`format_status` y `formatted_source_hash`, y la descarga formateada usa el blob solo si ese hash
-coincide con el original actual (si no, formatea al vuelo). En modo `database` sigue en la columna
+`format_status` y `formatted_source_hash`, y la descarga formateada usa el blob solo si el estado es `DONE` y la guardia
+(hash de lenguaje + versión + contenido) coincide con la actual (si no, formatea al vuelo). En modo `database` sigue en la columna
 `formatted_content`; V11 descartó los valores viejos (es caché y se regenera).
 Volver a `database` después de migrar requiere devolver el contenido a la columna: no es automático.
 
@@ -233,7 +233,7 @@ Todos requieren identidad (ver Autenticación). Errores con el formato común
 | `PUT` | `/snippets/{id}` | Actualizar (editor, parcial); revalida y re-lintea si cambia el contenido. `description`, si viene, no puede ser vacía |
 | `PUT` | `/snippets/{id}/upload` | Actualizar (archivo) |
 | `DELETE` | `/snippets/{id}` | Borrar (snippet + tests + permisos) |
-| `GET` | `/snippets/{id}/download?formatted` | Descargar original o formateado (formateado guardado si coincide con el original actual, o al vuelo con reglas del owner, D15/D21) |
+| `GET` | `/snippets/{id}/download?formatted` | Descargar original o formateado (formateado guardado si está DONE y la guardia coincide, o al vuelo con reglas del owner, D15/D21) |
 
 ### Ejecución interactiva (WebSocket)
 | Protocolo | Path | Descripción |

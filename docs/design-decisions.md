@@ -122,7 +122,7 @@ Estados: **Decidida** (viene del spec o ya está acordada) · **Propuesta** (hay
 ## D15 · La descarga formateada usa las reglas del owner
 **Estado:** Decidida (spec §5)
 **Decisión:** `GET /snippets/{id}/download?formatted=true` formatea con las reglas FORMAT del **owner** del snippet, no con las de quien lo descarga.
-**Actualización:** la descarga formateada usa el formateado guardado (D21) solo si `formatted_source_hash` coincide con el hash del original actual y el blob existe; en cualquier otro caso formatea al vuelo con las reglas del owner como antes. La descarga original siempre devuelve `content`.
+**Actualización:** la descarga formateada usa el formateado guardado (D21) solo si `format_status = DONE`, la guardia `formatted_source_hash` coincide con la actual (hash de lenguaje + versión + contenido) y el blob existe y se puede leer; en cualquier otro caso (PENDING, FAILED, otro hash, sin blob o Assets caído) formatea al vuelo con las reglas del owner como antes. La descarga original siempre devuelve `content`.
 
 ---
 
@@ -170,7 +170,7 @@ Estados: **Decidida** (viene del spec o ya está acordada) · **Propuesta** (hay
 - `assets`: es un segundo blob en Assets, con los endpoints de siempre (`PUT/GET/DELETE /v1/assets/{id}`), bajo un id derivado (UUID v3 por nombre, `"formatted:" + snippetId`) del id del snippet. Es determinístico y no choca con los ids de snippets, que son v4. Assets no cambia.
 - `database`: sigue en la columna `snippet.formatted_content` (local y tests).
 
-En ambos modos la base guarda solo `format_status` y `formatted_source_hash`, el hash del original del que salió el formateado. La descarga formateada usa el guardado únicamente si ese hash coincide con el del original actual y el blob existe; si no, formatea al vuelo con las reglas del owner (D15). Así un formateado viejo nunca se sirve aunque falle su limpieza. Cuando cambian `content`, lenguaje o versión (`PUT /snippets/{id}`) se limpia el hash y se borra el blob en modo best effort (si falla, se loguea y sigue). Borrar el snippet borra primero el blob formateado y después el original; si algo falla queda a lo sumo una caché huérfana y el borrado se puede reintentar.
+En ambos modos la base guarda solo `format_status` y `formatted_source_hash`, la guardia `sha256(lenguaje \n versión \n sha256(original))` del snippet del que salió el formateado. La descarga formateada usa el guardado únicamente si el estado es `DONE`, la guardia coincide con la actual y el blob existe y se lee sin error; si no, formatea al vuelo con las reglas del owner (D15). Así un formateado viejo nunca se sirve aunque falle su limpieza. Cuando cambian `content`, lenguaje o versión (`PUT /snippets/{id}`) se limpia el hash y, después de validar y guardar, se borra el blob en modo best effort (si falla, se loguea y sigue). Borrar el snippet borra primero el blob formateado y después el original; si algo falla queda a lo sumo una caché huérfana y el borrado se puede reintentar.
 **Migración:** V11 agrega `formatted_source_hash` y pone `formatted_content` en `NULL`: los valores viejos se descartaron porque son caché y se regeneran, con la descarga al vuelo o con el próximo cambio de reglas de formato.
 **Consecuencias:** el código formateado no vive en Postgres en modo assets. `POST /snippets/format` formatea contenido arbitrario con las reglas FORMAT del llamador, valida primero (422 con el formato D03 + violaciones si es inválido) y no persiste nada. `GET /snippets/{id}` sigue devolviendo el `content` original.
 
