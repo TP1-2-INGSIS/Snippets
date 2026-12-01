@@ -11,6 +11,7 @@ import com.ingsis.snippets.snippet.model.FormatStatus;
 import com.ingsis.snippets.snippet.model.LintStatus;
 import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.snippet.repository.SnippetRepository;
+import com.ingsis.snippets.snippet.service.RuleApplier;
 import com.ingsis.snippets.snippet.storage.SnippetStorage;
 import com.ingsis.snippets.tasks.TaskResultEvent.ResultError;
 import com.ingsis.snippets.tests.model.SnippetTest;
@@ -39,18 +40,20 @@ class ResultProcessorTest {
 
   @Mock private SnippetTestRepository testsRepo;
 
+  @Mock private RuleApplier ruleApplier;
+
   private ResultProcessor processor;
 
   private Snippet snippet;
 
   @BeforeEach
   void setUp() {
-    processor = new ResultProcessor(snippets, storage, testsRepo);
+    processor = new ResultProcessor(snippets, storage, testsRepo, ruleApplier);
     lenient().when(storage.get(ArgumentMatchers.any())).thenReturn("from-storage");
     snippet = new Snippet(UUID.randomUUID(), "n", null, "printscript", "1.1", "code", "ana");
     snippet.markLintPending(java.time.Instant.now(), 0, LINT_TASK);
     snippet.markFormatPending(java.time.Instant.now(), 0, FORMAT_TASK);
-    given(snippets.findById(snippet.getId())).willReturn(Optional.of(snippet));
+    given(snippets.findByIdForUpdate(snippet.getId())).willReturn(Optional.of(snippet));
   }
 
   private TaskResultEvent result(
@@ -229,44 +232,105 @@ class ResultProcessorTest {
   }
 
   @Test
-  void formatOkStoresFormattedContentInStorageAndTheSourceHash() {
-    processor.apply(result(TaskType.FORMAT, ResultStatus.OK, null, "pretty"));
+  void formatOkOverwritesTheOriginalAndEnqueuesALint() {
+    snippet.setFormatStatus(FormatStatus.PENDING);
 
-    verify(storage).saveFormatted(snippet.getId(), "pretty");
-    assertThat(snippet.getFormattedContent()).isNull();
-    assertThat(snippet.getFormattedSourceHash()).isEqualTo(expectedGuard());
+    assertThat(processor.apply(result(TaskType.FORMAT, ResultStatus.OK, null, "pretty"))).isTrue();
+
+    verify(storage).save(snippet.getId(), "pretty");
+    verify(ruleApplier).enqueueLint(snippet);
     assertThat(snippet.getFormatStatus()).isEqualTo(FormatStatus.DONE);
   }
 
-  private String expectedGuard() {
-    return ContentHash.formattedGuard("printscript", "1.1", ContentHash.sha256("from-storage"));
+  @Test
+  void formatOkWithTheSameContentOnlyMarksDone() {
+    snippet.setFormatStatus(FormatStatus.PENDING);
+
+    processor.apply(result(TaskType.FORMAT, ResultStatus.OK, null, "from-storage"));
+
+    verify(storage, never()).save(any(), any());
+    verify(ruleApplier, never()).enqueueLint(any());
+    assertThat(snippet.getFormatStatus()).isEqualTo(FormatStatus.DONE);
   }
 
   @Test
   void anInFlightFormatBecomesStaleWhenTheSnippetIsInvalidated() {
     // un update de solo versión invalida el FORMAT en vuelo (task FORMAT_TASK)
-    snippet.setFormattedSourceHash(null);
     snippet.invalidatePendingFormat();
 
     assertThat(processor.apply(result(TaskType.FORMAT, ResultStatus.OK, null, "pretty"))).isFalse();
 
-    verify(storage, org.mockito.Mockito.never()).saveFormatted(any(), any());
-    assertThat(snippet.getFormattedSourceHash()).isNull();
+    verify(storage, never()).save(any(), any());
+    verify(ruleApplier, never()).enqueueLint(any());
   }
 
   @Test
-  void aFailingSaveFormattedPropagatesAndLeavesNoNewStateBehind() {
+  void theSnippetIsLoadedWithTheWriteLock() {
+    processor.apply(result(TaskType.FORMAT, ResultStatus.OK, null, "pretty"));
+
+    verify(snippets).findByIdForUpdate(snippet.getId());
+    verify(snippets, never()).findById(any());
+  }
+
+  @Test
+  void aFormatResultIsDiscardedAfterTheUserEditedTheContent() {
+    // con el lock tomado, la edición ya commiteó: el contenido actual no es el del resultado
+    given(storage.get(snippet.getId())).willReturn("edited by the user");
+
+    assertThat(processor.apply(result(TaskType.FORMAT, ResultStatus.OK, null, "pretty"))).isFalse();
+
+    verify(storage, never()).save(any(), any());
+    verify(ruleApplier, never()).enqueueLint(any());
+  }
+
+  @Test
+  void aRedeliveredFormatWhoseWriteAlreadyLandedCompletesTheMissingSteps() {
+    // Assets ya tiene el formateado pero el commit falló: el hash del eco es el del original
+    snippet.setFormatStatus(FormatStatus.PENDING);
+    given(storage.get(snippet.getId())).willReturn("pretty");
+
+    assertThat(processor.apply(result(TaskType.FORMAT, ResultStatus.OK, null, "pretty"))).isTrue();
+
+    assertThat(snippet.getFormatStatus()).isEqualTo(FormatStatus.DONE);
+    verify(ruleApplier).enqueueLint(snippet);
+    verify(storage, never()).save(any(), any());
+  }
+
+  @Test
+  void aFormatResultForOldContentIsDiscarded() {
+    TaskResultEvent old =
+        new TaskResultEvent(
+            FORMAT_TASK,
+            snippet.getId(),
+            TaskType.FORMAT,
+            ContentHash.sha256("something else"),
+            1,
+            ResultStatus.OK,
+            true,
+            null,
+            "pretty",
+            null,
+            null,
+            null);
+
+    assertThat(processor.apply(old)).isFalse();
+
+    verify(storage, never()).save(any(), any());
+  }
+
+  @Test
+  void aFailingOverwritePropagatesAndLeavesNoDoneBehind() {
     snippet.setFormatStatus(FormatStatus.PENDING);
     org.mockito.Mockito.doThrow(new RuntimeException("assets down"))
         .when(storage)
-        .saveFormatted(any(), any());
+        .save(any(), any());
 
     org.assertj.core.api.Assertions.assertThatThrownBy(
             () -> processor.apply(result(TaskType.FORMAT, ResultStatus.OK, null, "pretty")))
         .isInstanceOf(RuntimeException.class);
 
     assertThat(snippet.getFormatStatus()).isEqualTo(FormatStatus.PENDING);
-    assertThat(snippet.getFormattedSourceHash()).isNull();
+    verify(ruleApplier, never()).enqueueLint(any());
   }
 
   @Test
@@ -277,8 +341,7 @@ class ResultProcessorTest {
     snippet.setFormatStatus(FormatStatus.PENDING);
     processor.apply(result(TaskType.FORMAT, ResultStatus.OK, null, null));
     assertThat(snippet.getFormatStatus()).isEqualTo(FormatStatus.FAILED);
-    assertThat(snippet.getFormattedSourceHash()).isNull();
-    verify(storage, org.mockito.Mockito.never()).saveFormatted(any(), any());
+    verify(storage, never()).save(any(), any());
   }
 
   @Test
@@ -287,7 +350,7 @@ class ResultProcessorTest {
     processor.apply(event);
     processor.apply(event);
 
-    assertThat(snippet.getFormattedSourceHash()).isEqualTo(expectedGuard());
+    verify(storage, org.mockito.Mockito.times(2)).save(snippet.getId(), "pretty");
     assertThat(snippet.getFormatStatus()).isEqualTo(FormatStatus.DONE);
   }
 
@@ -316,7 +379,7 @@ class ResultProcessorTest {
   @Test
   void deletedSnippetAndOtherTypesAreIgnored() {
     UUID gone = UUID.randomUUID();
-    given(snippets.findById(gone)).willReturn(Optional.empty());
+    given(snippets.findByIdForUpdate(gone)).willReturn(Optional.empty());
     TaskResultEvent deleted =
         new TaskResultEvent(
             UUID.randomUUID(),

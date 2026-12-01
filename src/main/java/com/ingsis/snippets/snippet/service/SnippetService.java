@@ -163,7 +163,7 @@ public class SnippetService {
   @Transactional
   public SnippetDetail update(CurrentUser user, UUID id, UpdateSnippetRequest request) {
     PermissionRole role = authorization.require(user, id, PermissionAction.WRITE);
-    Snippet snippet = load(id);
+    Snippet snippet = loadForUpdate(id);
 
     boolean contentChanged = false;
     String newContent = request.content();
@@ -193,7 +193,6 @@ public class SnippetService {
       if (content == null) {
         content = storage.get(id); // cambió solo language o version
       }
-      snippet.setFormattedSourceHash(null);
       snippet.invalidatePendingFormat();
       snippet.setFormatStatus(com.ingsis.snippets.snippet.model.FormatStatus.DONE);
       validate(snippet.getLanguage(), content, snippet.getVersion());
@@ -212,7 +211,6 @@ public class SnippetService {
       storage.save(id, newContent);
     }
     if (contentChanged) {
-      clearFormatted(id);
       events.publishEvent(new SnippetContentChanged(snippet.getId()));
     }
     return detail(snippet, content != null ? content : storage.get(id), role);
@@ -221,7 +219,7 @@ public class SnippetService {
   @Transactional
   public void delete(CurrentUser user, UUID id) {
     authorization.require(user, id, PermissionAction.WRITE);
-    Snippet snippet = load(id);
+    Snippet snippet = loadForUpdate(id);
     storage.remove(id); // si Assets falla no se borra nada y se puede reintentar
     snippets.delete(snippet);
     try {
@@ -244,6 +242,12 @@ public class SnippetService {
     return rules.get(user, languageId, RuleKind.LINT).config();
   }
 
+  private Snippet loadForUpdate(UUID id) {
+    return snippets
+        .findByIdForUpdate(id)
+        .orElseThrow(() -> new NotFoundException("Snippet " + id + " not found"));
+  }
+
   private Snippet load(UUID id) {
     return snippets
         .findById(id)
@@ -253,16 +257,6 @@ public class SnippetService {
   /** An open circuit breaker stays a 503; any other failure becomes a 502 with context. */
   private static RuntimeException unavailableOr(RuntimeException ex, String message) {
     return ex instanceof ServiceUnavailableException ? ex : new DownstreamException(message, ex);
-  }
-
-  /** Best effort: la guardia del hash ya impide servir un formateado viejo. */
-  private void clearFormatted(UUID id) {
-    try {
-      storage.removeFormatted(id);
-    } catch (RuntimeException ex) {
-      org.slf4j.LoggerFactory.getLogger(SnippetService.class)
-          .warn("Could not remove stale formatted content of snippet {}", id, ex);
-    }
   }
 
   private void removeContentQuietly(UUID id) {
@@ -295,6 +289,7 @@ public class SnippetService {
         s.getLintStatus(),
         s.getLintViolations(),
         s.getLintError(),
+        s.getFormatStatus(),
         sharedWith,
         s.getCreatedAt(),
         s.getUpdatedAt());

@@ -194,42 +194,7 @@ class AssetSnippetStorageTest {
   }
 
   @Test
-  void saveFormattedPutsUnderTheDerivedId() {
-    ASSETS.stubFor(put(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(200)));
-
-    storage.saveFormatted(id, "pretty");
-
-    ASSETS.verify(
-        putRequestedFor(urlEqualTo(formattedPath()))
-            .withHeader("Content-Type", equalTo("text/plain;charset=UTF-8"))
-            .withRequestBody(equalTo("pretty")));
-    ASSETS.verify(0, putRequestedFor(urlEqualTo(path)));
-  }
-
-  @Test
-  void getFormattedReturnsTheBlobOr404AsEmpty() {
-    ASSETS.stubFor(
-        get(urlEqualTo(formattedPath()))
-            .willReturn(
-                aResponse().withStatus(200).withBody("pretty ñ".getBytes(StandardCharsets.UTF_8))));
-    assertThat(storage.getFormatted(id)).contains("pretty ñ");
-
-    ASSETS.stubFor(get(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(404)));
-    assertThat(storage.getFormatted(id)).isEmpty();
-  }
-
-  @Test
-  void removeFormattedToleratesA404AndFailsOnServerErrors() {
-    ASSETS.stubFor(delete(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(404)));
-    storage.removeFormatted(id);
-    ASSETS.verify(deleteRequestedFor(urlEqualTo(formattedPath())));
-
-    ASSETS.stubFor(delete(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(503)));
-    assertThatThrownBy(() -> storage.removeFormatted(id)).isInstanceOf(DownstreamException.class);
-  }
-
-  @Test
-  void removeDeletesTheFormattedBlobFirstAndThenTheOriginal() {
+  void removeDeletesTheLegacyFormattedBlobFirstAndThenTheOriginal() {
     ASSETS.stubFor(delete(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(404)));
     ASSETS.stubFor(delete(urlEqualTo(path)).willReturn(aResponse().withStatus(204)));
 
@@ -243,12 +208,13 @@ class AssetSnippetStorageTest {
   }
 
   @Test
-  void removeKeepsTheOriginalWhenDeletingTheFormattedFails() {
+  void removeStillDeletesTheOriginalWhenDeletingTheLegacyFormattedFails() {
     ASSETS.stubFor(delete(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(503)));
+    ASSETS.stubFor(delete(urlEqualTo(path)).willReturn(aResponse().withStatus(204)));
 
-    assertThatThrownBy(() -> storage.remove(id)).isInstanceOf(DownstreamException.class);
+    storage.remove(id);
 
-    ASSETS.verify(0, deleteRequestedFor(urlEqualTo(path)));
+    ASSETS.verify(deleteRequestedFor(urlEqualTo(path)));
   }
 
   @Test

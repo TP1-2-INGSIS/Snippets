@@ -289,10 +289,8 @@ class AsyncRulesIntegrationTest {
     assertThat(reload(bad).getLintViolations()).hasSize(1);
     assertThat(reload(bad).getLintViolations().get(0).message()).isEqualTo("bad name");
     assertThat(reload(invalid).getLintViolations().get(0).rule()).isEqualTo("syntax");
-    assertThat(reload(fmt).getFormattedContent()).isEqualTo("println(1);\n");
-    assertThat(reload(fmt).getFormattedSourceHash())
-        .isEqualTo(ContentHash.formattedGuard("printscript", "1.1", hash(fmt)));
-    assertThat(reload(fmt).getContent()).isEqualTo("println(1);");
+    assertThat(reload(fmt).getContent()).isEqualTo("println(1);\n");
+    assertThat(reload(fmt).getLintStatus()).isEqualTo(LintStatus.PENDING);
     await(() -> pendingEntries() == 0);
   }
 

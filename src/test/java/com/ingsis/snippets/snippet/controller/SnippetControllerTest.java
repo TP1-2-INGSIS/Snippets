@@ -20,6 +20,7 @@ import com.ingsis.snippets.common.identity.CurrentUser;
 import com.ingsis.snippets.snippet.dto.SnippetDetail;
 import com.ingsis.snippets.snippet.dto.SnippetPage;
 import com.ingsis.snippets.snippet.dto.SnippetSummary;
+import com.ingsis.snippets.snippet.model.FormatStatus;
 import com.ingsis.snippets.snippet.model.LintStatus;
 import com.ingsis.snippets.snippet.model.Relation;
 import com.ingsis.snippets.snippet.service.SnippetService;
@@ -55,6 +56,7 @@ class SnippetControllerTest {
         LintStatus.COMPLIANT,
         List.of(),
         null,
+        FormatStatus.DONE,
         List.of("user-juan"),
         Instant.now(),
         Instant.now());
@@ -77,7 +79,8 @@ class SnippetControllerTest {
                         + "\"version\":\"1.1\",\"content\":\"println(1);\"}"))
         .andExpect(status().isCreated())
         .andExpect(jsonPath("$.id").value(id.toString()))
-        .andExpect(jsonPath("$.role").value("OWNER"));
+        .andExpect(jsonPath("$.role").value("OWNER"))
+        .andExpect(jsonPath("$.formatStatus").value("DONE"));
   }
 
   @Test
