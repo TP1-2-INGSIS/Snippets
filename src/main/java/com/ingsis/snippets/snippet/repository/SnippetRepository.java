@@ -25,6 +25,14 @@ import org.springframework.data.repository.query.Param;
 public interface SnippetRepository extends JpaRepository<Snippet, UUID> {
 
   /**
+   * Carga con {@code SELECT ... FOR UPDATE}: serializa a quien escribe el contenido (update,
+   * delete, resultado de FORMAT) para que un resultado viejo no pise una edición concurrente.
+   */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT s FROM Snippet s WHERE s.id = :id")
+  java.util.Optional<Snippet> findByIdForUpdate(@Param("id") UUID id);
+
+  /**
    * @param ids los snippets visibles para el usuario (de Permission Service)
    * @param namePattern filtro "contiene" ya en minúsculas y entre {@code %} (ej. {@code "%hola%"});
    *     {@code null} = sin filtro

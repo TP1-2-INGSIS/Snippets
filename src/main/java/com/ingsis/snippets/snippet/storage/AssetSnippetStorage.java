@@ -90,12 +90,17 @@ public class AssetSnippetStorage implements SnippetStorage {
   }
 
   /**
-   * Borra primero el blob legado del formateado (tolera 404) y después el original: si algo falla
-   * queda a lo sumo un huérfano y el borrado se puede reintentar.
+   * Borra primero el blob legado del formateado en best effort (cualquier error se loguea y sigue)
+   * y después el original, cuyo fallo sí se propaga.
    */
   @Override
   public void remove(UUID snippetId) {
-    delete(formattedId(snippetId));
+    try {
+      delete(formattedId(snippetId));
+    } catch (RuntimeException ex) {
+      log.warn(
+          "Could not delete the legacy formatted blob of snippet {}; continuing", snippetId, ex);
+    }
     delete(snippetId);
   }
 

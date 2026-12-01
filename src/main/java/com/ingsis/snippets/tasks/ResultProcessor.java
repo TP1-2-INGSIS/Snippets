@@ -50,13 +50,21 @@ public class ResultProcessor {
    */
   @Transactional
   public boolean apply(TaskResultEvent result) {
-    Snippet snippet = snippets.findById(result.snippetId()).orElse(null);
+    Snippet snippet = snippets.findByIdForUpdate(result.snippetId()).orElse(null);
     if (snippet == null) {
       log.debug("Result {} for a deleted snippet; ignoring", result.taskId());
       return false;
     }
     String current = storage.get(snippet.getId());
     if (isStale(snippet, current, result)) {
+      if (alreadyApplied(snippet, current, result)) {
+        // Assets se escribió pero el commit (o el encolado del LINT) falló: la redelivery trae el
+        // hash del original y parecería vieja. Se completa lo que faltó.
+        snippet.setFormatStatus(FormatStatus.DONE);
+        ruleApplier.enqueueLint(snippet);
+        snippets.save(snippet);
+        return true;
+      }
       log.debug("Stale result {} for snippet {}; ignoring", result.taskId(), snippet.getId());
       return false;
     }
@@ -90,6 +98,19 @@ public class ResultProcessor {
           default -> null;
         };
     return current != null && !current.equals(result.taskId());
+  }
+
+  /**
+   * Un FORMAT vigente, todavía PENDING, cuyo formateado ya es el contenido actual: se escribió en
+   * Assets pero no llegó a commitear.
+   */
+  private static boolean alreadyApplied(Snippet snippet, String current, TaskResultEvent result) {
+    return result.type() == TaskType.FORMAT
+        && result.effectiveStatus() == ResultStatus.OK
+        && result.formattedContent() != null
+        && snippet.getFormatStatus() == FormatStatus.PENDING
+        && result.taskId().equals(snippet.getFormatTaskId())
+        && ContentHash.sha256(current).equals(ContentHash.sha256(result.formattedContent()));
   }
 
   /**

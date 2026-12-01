@@ -163,7 +163,7 @@ public class SnippetService {
   @Transactional
   public SnippetDetail update(CurrentUser user, UUID id, UpdateSnippetRequest request) {
     PermissionRole role = authorization.require(user, id, PermissionAction.WRITE);
-    Snippet snippet = load(id);
+    Snippet snippet = loadForUpdate(id);
 
     boolean contentChanged = false;
     String newContent = request.content();
@@ -219,7 +219,7 @@ public class SnippetService {
   @Transactional
   public void delete(CurrentUser user, UUID id) {
     authorization.require(user, id, PermissionAction.WRITE);
-    Snippet snippet = load(id);
+    Snippet snippet = loadForUpdate(id);
     storage.remove(id); // si Assets falla no se borra nada y se puede reintentar
     snippets.delete(snippet);
     try {
@@ -240,6 +240,12 @@ public class SnippetService {
 
   private tools.jackson.databind.JsonNode lintRules(CurrentUser user, String languageId) {
     return rules.get(user, languageId, RuleKind.LINT).config();
+  }
+
+  private Snippet loadForUpdate(UUID id) {
+    return snippets
+        .findByIdForUpdate(id)
+        .orElseThrow(() -> new NotFoundException("Snippet " + id + " not found"));
   }
 
   private Snippet load(UUID id) {

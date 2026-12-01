@@ -184,7 +184,7 @@ class SnippetServiceTest {
   void updateMetadataOnlyDoesNotCallLanguage() {
     UUID id = UUID.randomUUID();
     given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
-    given(snippets.findById(id)).willReturn(Optional.of(snippet(id)));
+    given(snippets.findByIdForUpdate(id)).willReturn(Optional.of(snippet(id)));
     given(snippets.save(any(Snippet.class))).willAnswer(i -> i.getArgument(0));
 
     service.update(ana, id, new UpdateSnippetRequest("new name", null, null, null, null));
@@ -197,7 +197,7 @@ class SnippetServiceTest {
   void updateWithBlankDescriptionIsRejected() {
     UUID id = UUID.randomUUID();
     given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
-    given(snippets.findById(id)).willReturn(Optional.of(snippet(id)));
+    given(snippets.findByIdForUpdate(id)).willReturn(Optional.of(snippet(id)));
 
     assertThatThrownBy(
             () -> service.update(ana, id, new UpdateSnippetRequest(null, "  ", null, null, null)))
@@ -210,7 +210,7 @@ class SnippetServiceTest {
     UUID id = UUID.randomUUID();
     Snippet existing = snippet(id);
     given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
-    given(snippets.findById(id)).willReturn(Optional.of(existing));
+    given(snippets.findByIdForUpdate(id)).willReturn(Optional.of(existing));
     given(snippets.save(any(Snippet.class))).willAnswer(i -> i.getArgument(0));
 
     service.update(ana, id, new UpdateSnippetRequest(null, "new description", null, null, null));
@@ -222,7 +222,7 @@ class SnippetServiceTest {
   void updateContentRevalidatesRelintsAndPublishesEvent() {
     UUID id = UUID.randomUUID();
     given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
-    given(snippets.findById(id)).willReturn(Optional.of(snippet(id)));
+    given(snippets.findByIdForUpdate(id)).willReturn(Optional.of(snippet(id)));
     given(language.validate(any(), any(), any())).willReturn(new ValidationResult(true, List.of()));
     stubLintRules();
     given(language.lint(any(), any(), any(), any())).willReturn(List.of());
@@ -241,7 +241,7 @@ class SnippetServiceTest {
     existing.markFormatPending(Instant.now(), 0, UUID.randomUUID());
     UUID before = existing.getFormatTaskId();
     given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
-    given(snippets.findById(id)).willReturn(Optional.of(existing));
+    given(snippets.findByIdForUpdate(id)).willReturn(Optional.of(existing));
     given(language.validate(any(), any(), any())).willReturn(new ValidationResult(true, List.of()));
     stubLintRules();
     given(language.lint(any(), any(), any(), any())).willReturn(List.of());
@@ -293,7 +293,7 @@ class SnippetServiceTest {
   void updateContentInvalidDoesNotPersist() {
     UUID id = UUID.randomUUID();
     given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
-    given(snippets.findById(id)).willReturn(Optional.of(snippet(id)));
+    given(snippets.findByIdForUpdate(id)).willReturn(Optional.of(snippet(id)));
     given(language.validate(any(), any(), any()))
         .willReturn(new ValidationResult(false, List.of(new SourceError("E", "m", 1, 1))));
 
@@ -307,7 +307,7 @@ class SnippetServiceTest {
   void deleteRemovesSnippetAndPermissions() {
     UUID id = UUID.randomUUID();
     given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
-    given(snippets.findById(id)).willReturn(Optional.of(snippet(id)));
+    given(snippets.findByIdForUpdate(id)).willReturn(Optional.of(snippet(id)));
 
     service.delete(ana, id);
 
@@ -319,7 +319,7 @@ class SnippetServiceTest {
   void deleteStillSucceedsWhenPermissionCleanupFails() {
     UUID id = UUID.randomUUID();
     given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
-    given(snippets.findById(id)).willReturn(Optional.of(snippet(id)));
+    given(snippets.findByIdForUpdate(id)).willReturn(Optional.of(snippet(id)));
     org.mockito.BDDMockito.willThrow(new DownstreamException("perm down", null))
         .given(permissions)
         .deleteAll(id);
@@ -422,7 +422,7 @@ class SnippetServiceTest {
   void updateContentWritesToStorageAfterSavingMetadata() {
     UUID id = UUID.randomUUID();
     given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
-    given(snippets.findById(id)).willReturn(Optional.of(snippet(id)));
+    given(snippets.findByIdForUpdate(id)).willReturn(Optional.of(snippet(id)));
     stubValidAndLint();
 
     SnippetDetail detail =
@@ -439,7 +439,7 @@ class SnippetServiceTest {
   void updateLanguageOnlyRevalidatesTheStoredContent() {
     UUID id = UUID.randomUUID();
     given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
-    given(snippets.findById(id)).willReturn(Optional.of(snippet(id)));
+    given(snippets.findByIdForUpdate(id)).willReturn(Optional.of(snippet(id)));
     given(storage.get(id)).willReturn("stored");
     stubValidAndLint();
 
@@ -453,7 +453,7 @@ class SnippetServiceTest {
   void updateMetadataOnlyDoesNotTouchStorageWrites() {
     UUID id = UUID.randomUUID();
     given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
-    given(snippets.findById(id)).willReturn(Optional.of(snippet(id)));
+    given(snippets.findByIdForUpdate(id)).willReturn(Optional.of(snippet(id)));
     given(snippets.save(any(Snippet.class))).willAnswer(i -> i.getArgument(0));
 
     service.update(ana, id, new UpdateSnippetRequest("n2", null, null, null, null));
@@ -465,7 +465,7 @@ class SnippetServiceTest {
   void deleteRemovesTheContentFromStorage() {
     UUID id = UUID.randomUUID();
     given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
-    given(snippets.findById(id)).willReturn(Optional.of(snippet(id)));
+    given(snippets.findByIdForUpdate(id)).willReturn(Optional.of(snippet(id)));
 
     service.delete(ana, id);
 
@@ -477,7 +477,7 @@ class SnippetServiceTest {
   void deleteKeepsTheSnippetWhenStorageFails() {
     UUID id = UUID.randomUUID();
     given(authorization.require(ana, id, PermissionAction.WRITE)).willReturn(PermissionRole.OWNER);
-    given(snippets.findById(id)).willReturn(Optional.of(snippet(id)));
+    given(snippets.findByIdForUpdate(id)).willReturn(Optional.of(snippet(id)));
     org.mockito.BDDMockito.willThrow(new DownstreamException("assets down", null))
         .given(storage)
         .remove(id);

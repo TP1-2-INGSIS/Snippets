@@ -208,12 +208,13 @@ class AssetSnippetStorageTest {
   }
 
   @Test
-  void removeKeepsTheOriginalWhenDeletingTheFormattedFails() {
+  void removeStillDeletesTheOriginalWhenDeletingTheLegacyFormattedFails() {
     ASSETS.stubFor(delete(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(503)));
+    ASSETS.stubFor(delete(urlEqualTo(path)).willReturn(aResponse().withStatus(204)));
 
-    assertThatThrownBy(() -> storage.remove(id)).isInstanceOf(DownstreamException.class);
+    storage.remove(id);
 
-    ASSETS.verify(0, deleteRequestedFor(urlEqualTo(path)));
+    ASSETS.verify(deleteRequestedFor(urlEqualTo(path)));
   }
 
   @Test

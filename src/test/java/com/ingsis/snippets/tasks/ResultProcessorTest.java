@@ -53,7 +53,7 @@ class ResultProcessorTest {
     snippet = new Snippet(UUID.randomUUID(), "n", null, "printscript", "1.1", "code", "ana");
     snippet.markLintPending(java.time.Instant.now(), 0, LINT_TASK);
     snippet.markFormatPending(java.time.Instant.now(), 0, FORMAT_TASK);
-    given(snippets.findById(snippet.getId())).willReturn(Optional.of(snippet));
+    given(snippets.findByIdForUpdate(snippet.getId())).willReturn(Optional.of(snippet));
   }
 
   private TaskResultEvent result(
@@ -265,6 +265,38 @@ class ResultProcessorTest {
   }
 
   @Test
+  void theSnippetIsLoadedWithTheWriteLock() {
+    processor.apply(result(TaskType.FORMAT, ResultStatus.OK, null, "pretty"));
+
+    verify(snippets).findByIdForUpdate(snippet.getId());
+    verify(snippets, never()).findById(any());
+  }
+
+  @Test
+  void aFormatResultIsDiscardedAfterTheUserEditedTheContent() {
+    // con el lock tomado, la edición ya commiteó: el contenido actual no es el del resultado
+    given(storage.get(snippet.getId())).willReturn("edited by the user");
+
+    assertThat(processor.apply(result(TaskType.FORMAT, ResultStatus.OK, null, "pretty"))).isFalse();
+
+    verify(storage, never()).save(any(), any());
+    verify(ruleApplier, never()).enqueueLint(any());
+  }
+
+  @Test
+  void aRedeliveredFormatWhoseWriteAlreadyLandedCompletesTheMissingSteps() {
+    // Assets ya tiene el formateado pero el commit falló: el hash del eco es el del original
+    snippet.setFormatStatus(FormatStatus.PENDING);
+    given(storage.get(snippet.getId())).willReturn("pretty");
+
+    assertThat(processor.apply(result(TaskType.FORMAT, ResultStatus.OK, null, "pretty"))).isTrue();
+
+    assertThat(snippet.getFormatStatus()).isEqualTo(FormatStatus.DONE);
+    verify(ruleApplier).enqueueLint(snippet);
+    verify(storage, never()).save(any(), any());
+  }
+
+  @Test
   void aFormatResultForOldContentIsDiscarded() {
     TaskResultEvent old =
         new TaskResultEvent(
@@ -347,7 +379,7 @@ class ResultProcessorTest {
   @Test
   void deletedSnippetAndOtherTypesAreIgnored() {
     UUID gone = UUID.randomUUID();
-    given(snippets.findById(gone)).willReturn(Optional.empty());
+    given(snippets.findByIdForUpdate(gone)).willReturn(Optional.empty());
     TaskResultEvent deleted =
         new TaskResultEvent(
             UUID.randomUUID(),
