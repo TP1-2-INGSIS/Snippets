@@ -61,9 +61,9 @@ Estados: **Decidida** (viene del spec o ya está acordada) · **Propuesta** (hay
 
 ## D06 · Contenido detrás de `SnippetStorage`
 **Estado:** Decidida (spec §4.1); aplicada y extendida en SNIP-4 (D3 del plan de cierre)
-**Decisión:** Todo acceso al contenido (crear, detalle, actualizar, borrar, descarga, tests, encolado de reglas, reaper, relay WebSocket, hash del contenido) pasa por `SnippetStorage` (`create`, `save`, `get`, `remove`, y para el formateado `saveFormatted`, `getFormatted`, `removeFormatted`, ver D21). Hay dos implementaciones, elegidas con `SNIPPET_STORAGE`:
+**Decisión:** Todo acceso al contenido (crear, detalle, actualizar, borrar, descarga, tests, encolado de reglas, reaper, relay WebSocket, hash del contenido) pasa por `SnippetStorage` (`create`, `save`, `get`, `remove`). Hay dos implementaciones, elegidas con `SNIPPET_STORAGE`:
 - `database` (default): la columna `content` de la fila. Local y tests no necesitan Assets.
-- `assets`: `AssetSnippetStorage` contra Assets Service (`/v1/assets/{snippetId}`: POST crea, PUT reemplaza, GET lee, DELETE borra). Los errores siguen D11 (`DownstreamException`, 502). En este modo la columna `content` (nullable desde V8) no se escribe, y el formateado es un segundo blob con id derivado (D21). Borrar un snippet borra primero el blob formateado y después el original.
+- `assets`: `AssetSnippetStorage` contra Assets Service (`/v1/assets/{snippetId}`: POST crea, PUT reemplaza, GET lee, DELETE borra). Los errores siguen D11 (`DownstreamException`, 502). En este modo la columna `content` (nullable desde V8) no se escribe, y el formateo asíncrono pisa el original (D21). Borrar un snippet borra primero el blob de formateado legado (D21, tolera 404) y después el original.
 
 **Migración:** al arrancar en modo `assets`, un migrador (paginado por id, una transacción por fila, idempotente y reanudable) sube las filas con `content` no nulo y deja la columna en `NULL`; si Assets ya tiene el contenido, gana Assets. Además, un `get` con 404 en Assets y texto en la columna lo sirve y migra esa fila.
 **Consistencia:** crear compensa (D10): si falla guardar el contenido se revierte la metadata, y si falla el grant se borra el contenido. Actualizar escribe el contenido al final de la transacción. Borrar elimina primero el contenido (si Assets falla no se borra nada) y después la fila.
@@ -122,7 +122,7 @@ Estados: **Decidida** (viene del spec o ya está acordada) · **Propuesta** (hay
 ## D15 · La descarga formateada usa las reglas del owner
 **Estado:** Decidida (spec §5)
 **Decisión:** `GET /snippets/{id}/download?formatted=true` formatea con las reglas FORMAT del **owner** del snippet, no con las de quien lo descarga.
-**Actualización:** la descarga formateada usa el formateado guardado (D21) solo si `format_status = DONE`, la guardia `formatted_source_hash` coincide con la actual (hash de lenguaje + versión + contenido) y el blob existe y se puede leer; en cualquier otro caso (PENDING, FAILED, otro hash, sin blob o Assets caído) formatea al vuelo con las reglas del owner como antes. La descarga original siempre devuelve `content`.
+**Actualización (D21, 2026-12-01):** con `formatted=true` siempre se formatea al vuelo con las reglas FORMAT del owner; ya no hay formateado guardado. Con `formatted=false` se devuelve el contenido actual, que tras un formateo asíncrono ya es el formateado.
 
 ---
 
@@ -164,15 +164,16 @@ Estados: **Decidida** (viene del spec o ya está acordada) · **Propuesta** (hay
 **Estado:** Decidida (se aplica desde el paso 4)
 **Decisión:** `inputs`, `expected_outputs`, `lint_violations` y `rule_config.config` como columnas `jsonb`, mapeadas con `@JdbcTypeCode(SqlTypes.JSON)` (Hibernate 6+).
 
-## D21 · El formateado se guarda aparte del original, en el storage
-**Estado:** Decidida (SNIP-2); movida a Assets en V11
-**Decisión:** el formateo automático (`PUT /rules/{lang}/format`, D14) **no** toca el original, así la descarga "original" (US 13) devuelve exactamente lo que subió el usuario, y se pueden descargar los dos. El formateado es un derivado del original y su guardado depende del modo de storage (D06):
-- `assets`: es un segundo blob en Assets, con los endpoints de siempre (`PUT/GET/DELETE /v1/assets/{id}`), bajo un id derivado (UUID v3 por nombre, `"formatted:" + snippetId`) del id del snippet. Es determinístico y no choca con los ids de snippets, que son v4. Assets no cambia.
-- `database`: sigue en la columna `snippet.formatted_content` (local y tests).
-
-En ambos modos la base guarda solo `format_status` y `formatted_source_hash`, la guardia `sha256(lenguaje \n versión \n sha256(original))` del snippet del que salió el formateado. La descarga formateada usa el guardado únicamente si el estado es `DONE`, la guardia coincide con la actual y el blob existe y se lee sin error; si no, formatea al vuelo con las reglas del owner (D15). Así un formateado viejo nunca se sirve aunque falle su limpieza. El update además invalida los FORMAT en vuelo (les asigna un `format_task_id` nuevo), así su resultado llega stale y se descarta con ACK en vez de guardarse con la guardia nueva. Cuando cambian `content`, lenguaje o versión (`PUT /snippets/{id}`) se limpia el hash y, después de validar y guardar, se borra el blob en modo best effort (si falla, se loguea y sigue). Borrar el snippet borra primero el blob formateado y después el original; si algo falla queda a lo sumo una caché huérfana y el borrado se puede reintentar.
-**Migración:** V11 agrega `formatted_source_hash` y pone `formatted_content` en `NULL`: los valores viejos se descartaron porque son caché y se regeneran, con la descarga al vuelo o con el próximo cambio de reglas de formato.
-**Consecuencias:** el código formateado no vive en Postgres en modo assets. `POST /snippets/format` formatea contenido arbitrario con las reglas FORMAT del llamador, valida primero (422 con el formato D03 + violaciones si es inválido) y no persiste nada. `GET /snippets/{id}` sigue devolviendo el `content` original.
+## D21 · El formateo asíncrono pisa el original
+**Estado:** Decidida por el responsable del proyecto (2026-12-01); reemplaza la decisión previa (SNIP-2, V11) de guardar el formateado aparte.
+**Decisión:** el formateo automático por cambio de reglas (`PUT /rules/{lang}/format`, D14) **pisa el contenido original**: queda una sola copia y `GET /snippets/{id}` (`content`) muestra el formateado. Se acepta conscientemente que la nota de US 13 ("descargar original y formateada") queda con original == formateado después de un formateo.
+- `ResultProcessor.applyFormat`, con resultado OK y `formattedContent`: si es igual al contenido actual solo marca `format_status = DONE` (no escribe ni re-lintea); si difiere, `SnippetStorage.save` (el mismo camino que `SnippetService.update`), `DONE`, y encola un LINT del snippet con las reglas LINT del owner (`RuleApplier.enqueueLint`: marca `lint_status = PENDING` y publica después del commit), porque el formateo mueve líneas y columnas y las violaciones guardadas quedarían con posiciones viejas.
+- Si escribir en Assets falla, la excepción se propaga: la transacción revierte (sigue PENDING con el contenido viejo, nunca DONE) y `ResultsConsumer` no hace ACK, así que el resultado se reintenta hasta `max-deliveries`; el reaper cubre el resto (FAILED tras `max-requeues`).
+- Se mantiene `isStale` (hash del contenido + `format_task_id` vigente): un resultado viejo se descarta con ACK.
+- Ya no hay `SnippetStorage.saveFormatted/getFormatted/removeFormatted` ni `formatted_source_hash`. `SnippetDetail` expone `formatStatus` (`PENDING`, `DONE`, `FAILED`) para que la UI muestre el estado del formateo.
+- La descarga formateada siempre formatea al vuelo (D15). `POST /snippets/format` formatea contenido arbitrario con las reglas FORMAT del llamador, valida primero (422 con el formato D03 + violaciones si es inválido) y no persiste nada.
+**Migración:** V12 elimina `formatted_source_hash` y `formatted_content` (`DROP COLUMN IF EXISTS`). No se hace borrado masivo de datos: los blobs formateados que ya existen en Assets (id `formattedId(id)`) se borran cuando se borra su snippet (se tolera 404).
+**Consecuencias:** un formateo es destructivo sobre el original; no hay copia para volver atrás.
 
 ## D22 · Ejecución interactiva: relay WebSocket en Snippets
 **Estado:** Decidida (SNIP-5)

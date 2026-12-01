@@ -193,7 +193,6 @@ public class SnippetService {
       if (content == null) {
         content = storage.get(id); // cambió solo language o version
       }
-      snippet.setFormattedSourceHash(null);
       snippet.invalidatePendingFormat();
       snippet.setFormatStatus(com.ingsis.snippets.snippet.model.FormatStatus.DONE);
       validate(snippet.getLanguage(), content, snippet.getVersion());
@@ -212,7 +211,6 @@ public class SnippetService {
       storage.save(id, newContent);
     }
     if (contentChanged) {
-      clearFormatted(id);
       events.publishEvent(new SnippetContentChanged(snippet.getId()));
     }
     return detail(snippet, content != null ? content : storage.get(id), role);
@@ -255,16 +253,6 @@ public class SnippetService {
     return ex instanceof ServiceUnavailableException ? ex : new DownstreamException(message, ex);
   }
 
-  /** Best effort: la guardia del hash ya impide servir un formateado viejo. */
-  private void clearFormatted(UUID id) {
-    try {
-      storage.removeFormatted(id);
-    } catch (RuntimeException ex) {
-      org.slf4j.LoggerFactory.getLogger(SnippetService.class)
-          .warn("Could not remove stale formatted content of snippet {}", id, ex);
-    }
-  }
-
   private void removeContentQuietly(UUID id) {
     try {
       storage.remove(id);
@@ -295,6 +283,7 @@ public class SnippetService {
         s.getLintStatus(),
         s.getLintViolations(),
         s.getLintError(),
+        s.getFormatStatus(),
         sharedWith,
         s.getCreatedAt(),
         s.getUpdatedAt());

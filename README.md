@@ -76,10 +76,8 @@ cobertura ≥ 80 % (JaCoCo). Requiere Docker para los tests de repositorio.
 Con `SNIPPET_STORAGE=assets` el contenido se guarda en `/v1/assets/{snippetId}` y la columna `content`
 queda en `NULL` (Snippets conserva solo la metadata). Las filas viejas se migran al arrancar o, si
 no, al leerlas (si Assets responde 404 y la columna tiene texto, se sirve y se sube en el momento).
-El formateado es un segundo blob en Assets con id derivado (UUID v3) del snippet; la base guarda solo
-`format_status` y `formatted_source_hash`, y la descarga formateada usa el blob solo si el estado es `DONE` y la guardia
-(hash de lenguaje + versión + contenido) coincide con la actual (si no, formatea al vuelo). En modo `database` sigue en la columna
-`formatted_content`; V11 descartó los valores viejos (es caché y se regenera).
+El formateo asíncrono por cambio de reglas pisa el original (una sola copia, D21); la nota de US 13 queda con
+original == formateado después de un formateo. V12 elimina `formatted_content` y `formatted_source_hash`.
 Volver a `database` después de migrar requiere devolver el contenido a la columna: no es automático.
 
 Si Assets responde `409 Conflict` a un `POST` (el `snippetId` ya existe: migración concurrente de
@@ -233,7 +231,7 @@ Todos requieren identidad (ver Autenticación). Errores con el formato común
 | `PUT` | `/snippets/{id}` | Actualizar (editor, parcial); revalida y re-lintea si cambia el contenido. `description`, si viene, no puede ser vacía |
 | `PUT` | `/snippets/{id}/upload` | Actualizar (archivo) |
 | `DELETE` | `/snippets/{id}` | Borrar (snippet + tests + permisos) |
-| `GET` | `/snippets/{id}/download?formatted` | Descargar original o formateado (formateado guardado si está DONE y la guardia coincide, o al vuelo con reglas del owner, D15/D21) |
+| `GET` | `/snippets/{id}/download?formatted` | Descargar el contenido actual, o con `formatted=true` formateado al vuelo con las reglas del owner (D15/D21) |
 
 ### Ejecución interactiva (WebSocket)
 | Protocolo | Path | Descripción |

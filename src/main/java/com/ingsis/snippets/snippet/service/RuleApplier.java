@@ -141,6 +141,14 @@ public class RuleApplier {
         s -> rulesByLanguage.computeIfAbsent(s.getLanguage(), l -> lintRules(user.id(), s)));
   }
 
+  /**
+   * Re-encola el LINT de un snippet con las reglas de LINT de su owner, en la transacción de quien
+   * llama (la tarea se publica al commitear). Lo usa el formateo, que mueve posiciones.
+   */
+  public void enqueueLint(Snippet snippet) {
+    enqueueLint(List.of(snippet), s -> lintRules(s.getOwnerId(), s));
+  }
+
   private int enqueueLint(
       List<Snippet> toEnqueue, java.util.function.Function<Snippet, JsonNode> rulesFor) {
     Instant now = Instant.now();

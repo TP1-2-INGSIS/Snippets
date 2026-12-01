@@ -24,16 +24,4 @@ public interface SnippetStorage {
    * database} el contenido se va con ella.
    */
   void remove(UUID snippetId);
-
-  /**
-   * Guarda (upsert) el formateado del snippet. Es un derivado del original: una caché que se
-   * regenera.
-   */
-  void saveFormatted(UUID snippetId, String formatted);
-
-  /** El formateado guardado, o vacío si no hay. */
-  java.util.Optional<String> getFormatted(UUID snippetId);
-
-  /** Borra el formateado guardado. Idempotente. */
-  void removeFormatted(UUID snippetId);
 }

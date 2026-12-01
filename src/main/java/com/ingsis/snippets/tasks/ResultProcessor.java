@@ -5,6 +5,7 @@ import com.ingsis.snippets.snippet.model.LintStatus;
 import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.snippet.model.SourceViolation;
 import com.ingsis.snippets.snippet.repository.SnippetRepository;
+import com.ingsis.snippets.snippet.service.RuleApplier;
 import com.ingsis.snippets.snippet.storage.SnippetStorage;
 import com.ingsis.snippets.tests.model.SnippetTest;
 import com.ingsis.snippets.tests.model.TestStatus;
@@ -31,11 +32,17 @@ public class ResultProcessor {
 
   private final SnippetTestRepository tests;
 
+  private final RuleApplier ruleApplier;
+
   public ResultProcessor(
-      SnippetRepository snippets, SnippetStorage storage, SnippetTestRepository tests) {
+      SnippetRepository snippets,
+      SnippetStorage storage,
+      SnippetTestRepository tests,
+      RuleApplier ruleApplier) {
     this.snippets = snippets;
     this.storage = storage;
     this.tests = tests;
+    this.ruleApplier = ruleApplier;
   }
 
   /**
@@ -48,7 +55,8 @@ public class ResultProcessor {
       log.debug("Result {} for a deleted snippet; ignoring", result.taskId());
       return false;
     }
-    if (isStale(snippet, storage.get(snippet.getId()), result)) {
+    String current = storage.get(snippet.getId());
+    if (isStale(snippet, current, result)) {
       log.debug("Stale result {} for snippet {}; ignoring", result.taskId(), snippet.getId());
       return false;
     }
@@ -57,7 +65,7 @@ public class ResultProcessor {
     }
     switch (result.type()) {
       case LINT -> applyLint(snippet, result);
-      case FORMAT -> applyFormat(snippet, result);
+      case FORMAT -> applyFormat(snippet, current, result);
       default -> {
         log.debug("Ignoring result {} of type {}", result.taskId(), result.type());
         return false;
@@ -115,15 +123,24 @@ public class ResultProcessor {
     }
   }
 
-  private void applyFormat(Snippet snippet, TaskResultEvent result) {
-    if (result.effectiveStatus() == ResultStatus.OK && result.formattedContent() != null) {
-      storage.saveFormatted(snippet.getId(), result.formattedContent());
-      snippet.setFormattedSourceHash(
-          ContentHash.formattedGuard(
-              snippet.getLanguage(), snippet.getVersion(), result.contentHash()));
-      snippet.setFormatStatus(FormatStatus.DONE);
-    } else {
+  /**
+   * El formateo asíncrono pisa el original (decisión del responsable del proyecto, D21): queda una
+   * sola copia. Si el formateado es igual al actual solo se marca DONE; si difiere se guarda por el
+   * mismo camino que {@code SnippetService.update} y se re-encola el LINT, porque el formateo mueve
+   * líneas y columnas y las violaciones guardadas quedarían con posiciones viejas. Si escribir
+   * falla la excepción se propaga: la transacción revierte, no queda DONE con el contenido viejo y
+   * {@link ResultsConsumer} no hace ACK, así que el resultado se reintenta.
+   */
+  private void applyFormat(Snippet snippet, String current, TaskResultEvent result) {
+    String formatted = result.formattedContent();
+    if (result.effectiveStatus() != ResultStatus.OK || formatted == null) {
       snippet.setFormatStatus(FormatStatus.FAILED);
+      return;
     }
+    if (!formatted.equals(current)) {
+      storage.save(snippet.getId(), formatted);
+      ruleApplier.enqueueLint(snippet);
+    }
+    snippet.setFormatStatus(FormatStatus.DONE);
   }
 }

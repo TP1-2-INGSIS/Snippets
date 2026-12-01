@@ -167,7 +167,7 @@ class AssetsModeIntegrationTest {
   }
 
   @Test
-  void formatResultGoesToAssetsAndLeavesTheColumnNull() {
+  void formatResultOverwritesTheOriginalInAssetsAndLeavesTheColumnNull() {
     Snippet row =
         snippets.save(
             new Snippet(UUID.randomUUID(), "n", null, "printscript", "1.1", null, "user-ana"));
@@ -175,13 +175,10 @@ class AssetsModeIntegrationTest {
     row.markFormatPending(java.time.Instant.now(), 0, formatTask);
     snippets.save(row);
     String original = "println(1);";
+    String path = "/v1/assets/" + row.getId();
     ASSETS.stubFor(
-        get(urlEqualTo("/v1/assets/" + row.getId()))
-            .willReturn(aResponse().withStatus(200).withBody(original)));
-    String formattedPath =
-        "/v1/assets/"
-            + com.ingsis.snippets.snippet.storage.AssetSnippetStorage.formattedId(row.getId());
-    ASSETS.stubFor(put(urlEqualTo(formattedPath)).willReturn(aResponse().withStatus(200)));
+        get(urlEqualTo(path)).willReturn(aResponse().withStatus(200).withBody(original)));
+    ASSETS.stubFor(put(urlEqualTo(path)).willReturn(aResponse().withStatus(200)));
 
     resultProcessor.apply(
         new com.ingsis.snippets.tasks.TaskResultEvent(
@@ -198,15 +195,11 @@ class AssetsModeIntegrationTest {
             null,
             null));
 
-    ASSETS.verify(
-        putRequestedFor(urlEqualTo(formattedPath)).withRequestBody(equalTo("println(1);\n")));
+    ASSETS.verify(putRequestedFor(urlEqualTo(path)).withRequestBody(equalTo("println(1);\n")));
     Snippet reloaded = snippets.findById(row.getId()).orElseThrow();
-    assertThat(reloaded.getFormattedContent()).isNull();
     assertThat(reloaded.getContent()).isNull();
-    assertThat(reloaded.getFormattedSourceHash())
-        .isEqualTo(
-            com.ingsis.snippets.tasks.ContentHash.formattedGuard(
-                "printscript", "1.1", com.ingsis.snippets.tasks.ContentHash.sha256(original)));
+    assertThat(reloaded.getFormatStatus())
+        .isEqualTo(com.ingsis.snippets.snippet.model.FormatStatus.DONE);
   }
 
   @Test

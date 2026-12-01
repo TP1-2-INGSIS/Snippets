@@ -81,33 +81,17 @@ public class AssetSnippetStorage implements SnippetStorage {
   }
 
   /**
-   * Id con el que se guarda el formateado en Assets. Es un UUID v3 (por nombre) determinístico
-   * derivado del id del snippet, así no hace falta guardarlo en la base. No puede chocar con los
-   * ids de snippets, que son v4 (aleatorios), ni con el original del mismo snippet.
+   * Id con el que se guardaba el formateado aparte en Assets (UUID v3 derivado del id del snippet).
+   * Ya no se escribe (el formateo pisa el original, D21); solo se usa para borrar al eliminar el
+   * snippet los blobs que quedaron de antes.
    */
   public static UUID formattedId(UUID snippetId) {
     return UUID.nameUUIDFromBytes(("formatted:" + snippetId).getBytes(StandardCharsets.UTF_8));
   }
 
-  /** PUT (upsert) del formateado bajo su id derivado. */
-  @Override
-  public void saveFormatted(UUID snippetId, String formatted) {
-    upload(formattedId(snippetId), formatted, false);
-  }
-
-  @Override
-  public Optional<String> getFormatted(UUID snippetId) {
-    return fetch(formattedId(snippetId));
-  }
-
-  @Override
-  public void removeFormatted(UUID snippetId) {
-    delete(formattedId(snippetId));
-  }
-
   /**
-   * Borra primero el formateado y después el original: si algo falla queda a lo sumo una caché
-   * huérfana y el borrado se puede reintentar.
+   * Borra primero el blob legado del formateado (tolera 404) y después el original: si algo falla
+   * queda a lo sumo un huérfano y el borrado se puede reintentar.
    */
   @Override
   public void remove(UUID snippetId) {

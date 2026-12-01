@@ -89,6 +89,32 @@ class RuleApplierTest {
   }
 
   @Test
+  void enqueueLintForASnippetUsesTheOwnersLintRulesAndPublishesAfterCommit() {
+    Snippet a = snippet("printscript");
+    given(
+            rules.get(
+                any(CurrentUser.class),
+                org.mockito.ArgumentMatchers.eq("printscript"),
+                org.mockito.ArgumentMatchers.eq(RuleKind.LINT)))
+        .willReturn(new RuleConfigResponse("printscript", RuleKind.LINT, false, config));
+
+    applier.enqueueLint(a);
+
+    assertThat(a.getLintStatus()).isEqualTo(LintStatus.PENDING);
+    ArgumentCaptor<CurrentUser> owner = ArgumentCaptor.forClass(CurrentUser.class);
+    verify(rules)
+        .get(
+            owner.capture(),
+            org.mockito.ArgumentMatchers.eq("printscript"),
+            org.mockito.ArgumentMatchers.eq(RuleKind.LINT));
+    assertThat(owner.getValue().id()).isEqualTo("user-ana");
+    List<TaskEvent> events = published();
+    assertThat(events).hasSize(1);
+    assertThat(events.get(0).type()).isEqualTo(TaskType.LINT);
+    assertThat(events.get(0).taskId()).isEqualTo(a.getLintTaskId());
+  }
+
+  @Test
   void enqueueMarksOwnedSnippetsOfTheLanguagePendingAndPublishesOneTaskEach() {
     Snippet a = snippet("printscript");
     Snippet b = snippet("printscript");
