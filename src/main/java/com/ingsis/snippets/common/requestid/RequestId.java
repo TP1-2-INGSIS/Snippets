@@ -12,7 +12,7 @@ public final class RequestId {
   public static final String MDC_KEY = "requestId";
 
   /** Defensive: the id goes into logs and response headers, so only a safe subset is accepted. */
-  private static final Pattern VALID = Pattern.compile("^[A-Za-z0-9._-]{1,128}$");
+  private static final Pattern VALID = Pattern.compile("^[A-Za-z0-9._-]{8,64}$");
 
   private RequestId() {}
 

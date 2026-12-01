@@ -28,6 +28,23 @@ public class SharingService {
     this.permissions = permissions;
   }
 
+  private static final java.util.regex.Pattern SAFE_ID =
+      java.util.regex.Pattern.compile("^[A-Za-z0-9|._@-]{1,128}$");
+
+  /**
+   * El id viene del cliente: solo se loguea si es seguro (sin espacios ni saltos de línea) y no
+   * puede ser un email (con {@code @} solo se acepta el {@code <id>@clients} de Auth0 M2M).
+   */
+  static String loggableUserId(String id) {
+    if (id == null || !SAFE_ID.matcher(id).matches()) {
+      return "invalid";
+    }
+    if (id.contains("@") && !id.matches("^[A-Za-z0-9]+@clients$")) {
+      return "redacted";
+    }
+    return id;
+  }
+
   /** Proxy a Permission para que la UI busque usuarios con quienes compartir. */
   public List<UserSummary> searchUsers(String search, int limit) {
     return permissions.searchUsers(search, limit);
@@ -43,7 +60,7 @@ public class SharingService {
     LogContext.info(
         log,
         "snippet.shared snippetId=%s targetUserId=%s role=%s"
-            .formatted(snippetId, targetUserId, PermissionRole.READ),
+            .formatted(snippetId, loggableUserId(targetUserId), PermissionRole.READ),
         LogContext.SNIPPET_ID,
         snippetId);
   }

@@ -88,6 +88,15 @@ class RequestIdTest {
   }
 
   @Test
+  void acceptsOnlyIdsOfEightToSixtyFourSafeCharacters() {
+    assertThat(RequestId.resolve("a".repeat(8))).isEqualTo("a".repeat(8));
+    assertThat(RequestId.resolve("a".repeat(64))).isEqualTo("a".repeat(64));
+    assertThat(RequestId.resolve("a".repeat(7))).isNotEqualTo("a".repeat(7));
+    assertThat(RequestId.resolve("a".repeat(65))).isNotEqualTo("a".repeat(65));
+    assertThat(RequestId.resolve(null)).hasSize(36);
+  }
+
+  @Test
   void replacesAMalformedIdInsteadOfLoggingIt() throws Exception {
     String echoed =
         mvc.perform(

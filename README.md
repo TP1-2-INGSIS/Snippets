@@ -122,7 +122,7 @@ Las extensiones de archivo para la descarga se configuran en `application.yml`
 
 ## Request id (`X-Request-ID`)
 
-nginx manda `X-Request-ID` en cada request. Snippets lo lee (si falta o no es `[A-Za-z0-9._-]{1,128}`
+nginx manda `X-Request-ID` en cada request. Snippets lo lee (si falta o no es `[A-Za-z0-9._-]{8,64}`
 genera un UUID), lo pone en el MDC como `requestId` (aparece en cada línea de log: `%5p [%X{requestId:-}]`),
 lo devuelve en el header de la respuesta y lo reenvía en todas las llamadas salientes a Language,
 Permissions y Assets, y en el handshake WebSocket hacia Language (`/run` y `/tests/{id}/run`). No viaja
