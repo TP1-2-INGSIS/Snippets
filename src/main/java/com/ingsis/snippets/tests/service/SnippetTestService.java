@@ -6,6 +6,7 @@ import com.ingsis.snippets.clients.language.TestResult;
 import com.ingsis.snippets.clients.permission.PermissionAction;
 import com.ingsis.snippets.common.error.NotFoundException;
 import com.ingsis.snippets.common.identity.CurrentUser;
+import com.ingsis.snippets.common.logging.LogContext;
 import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.snippet.repository.SnippetRepository;
 import com.ingsis.snippets.snippet.storage.SnippetStorage;
@@ -122,6 +123,7 @@ public class SnippetTestService {
     TestStatus status = result.passed() ? TestStatus.PASSED : TestStatus.FAILED;
     test.recordRun(status, result.error() == null ? null : result.error().message());
     tests.save(test);
+    LogContext.logTestFinished(log, snippetId, testId, result.passed());
     return new TestRunResult(
         testId, status, result.expectedOutputs(), result.actualOutputs(), result.error());
   }
@@ -134,6 +136,8 @@ public class SnippetTestService {
         .ifPresent(test -> {
           test.recordRun(status);
           tests.save(test);
+          LogContext.logTestFinished(
+              log, test.getSnippetId(), test.getId(), status == TestStatus.PASSED);
         });
   }
 

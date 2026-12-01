@@ -147,6 +147,7 @@ class SecurityConfig {
     if (headerIdentityEnabled) {
       http.addFilterBefore(new HeaderIdentityFilter(), BearerTokenAuthenticationFilter.class);
     }
+    http.addFilterAfter(new UserIdMdcFilter(), BearerTokenAuthenticationFilter.class);
     return http.build();
   }
 

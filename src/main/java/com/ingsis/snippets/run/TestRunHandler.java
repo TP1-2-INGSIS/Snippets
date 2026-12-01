@@ -4,6 +4,7 @@ import com.ingsis.snippets.clients.language.SourceError;
 import com.ingsis.snippets.clients.permission.PermissionAction;
 import com.ingsis.snippets.clients.permission.PermissionCheck;
 import com.ingsis.snippets.clients.permission.PermissionClient;
+import com.ingsis.snippets.common.logging.LogContext;
 import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.snippet.repository.SnippetRepository;
 import com.ingsis.snippets.snippet.storage.SnippetStorage;
@@ -104,6 +105,20 @@ class TestRunHandler extends TextWebSocketHandler {
 
   @Override
   public void afterConnectionEstablished(WebSocketSession raw) {
+    Map<String, Object> attrs = raw.getAttributes();
+    try (LogContext.Scope ignored =
+        LogContext.with(
+            LogContext.USER_ID,
+            attrs.get(RunWebSocketConfig.ATTR_USER),
+            LogContext.SNIPPET_ID,
+            attrs.get(RunWebSocketConfig.ATTR_SNIPPET),
+            com.ingsis.snippets.common.requestid.RequestId.MDC_KEY,
+            attrs.get(RunWebSocketConfig.ATTR_REQUEST_ID))) {
+      establish(raw);
+    }
+  }
+
+  private void establish(WebSocketSession raw) {
     WebSocketSession ui =
         new ConcurrentWebSocketSessionDecorator(raw, SEND_TIME_LIMIT_MS, SEND_BUFFER_LIMIT_BYTES);
     Execution execution = new Execution(ui);
@@ -201,6 +216,7 @@ class TestRunHandler extends TextWebSocketHandler {
   private final class Execution {
 
     private final WebSocketSession ui;
+    private final long startNanos = System.nanoTime();
     private final AtomicBoolean done = new AtomicBoolean();
     private final List<String> actual = new ArrayList<>();
     private volatile @Nullable WebSocketSession language;
@@ -384,6 +400,14 @@ class TestRunHandler extends TextWebSocketHandler {
         pending.cancel(false);
       }
       executions.values().remove(this);
+      LogContext.runSessionFinished(
+          LOG,
+          ui.getAttributes(),
+          RunWebSocketConfig.ATTR_USER,
+          RunWebSocketConfig.ATTR_SNIPPET,
+          RunWebSocketConfig.ATTR_REQUEST_ID,
+          status.getCode(),
+          startNanos);
       closeQuietly(language, CloseStatus.NORMAL);
       closeQuietly(ui, status);
     }

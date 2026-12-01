@@ -1,5 +1,6 @@
 package com.ingsis.snippets.tasks;
 
+import com.ingsis.snippets.common.logging.LogContext;
 import com.ingsis.snippets.snippet.model.FormatStatus;
 import com.ingsis.snippets.snippet.model.LintStatus;
 import com.ingsis.snippets.snippet.model.Snippet;
@@ -10,8 +11,11 @@ import com.ingsis.snippets.snippet.storage.SnippetStorage;
 import com.ingsis.snippets.tests.model.SnippetTest;
 import com.ingsis.snippets.tests.model.TestStatus;
 import com.ingsis.snippets.tests.repository.SnippetTestRepository;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -52,7 +56,10 @@ public class ResultProcessor {
   public boolean apply(TaskResultEvent result) {
     Snippet snippet = snippets.findByIdForUpdate(result.snippetId()).orElse(null);
     if (snippet == null) {
-      log.debug("Result {} for a deleted snippet; ignoring", result.taskId());
+      log.debug(
+          "task.result.stale snippetId={} taskId={} reason=snippet-deleted",
+          result.snippetId(),
+          result.taskId());
       return false;
     }
     String current = storage.get(snippet.getId());
@@ -65,7 +72,11 @@ public class ResultProcessor {
         snippets.save(snippet);
         return true;
       }
-      log.debug("Stale result {} for snippet {}; ignoring", result.taskId(), snippet.getId());
+      log.debug(
+          "task.result.stale snippetId={} taskId={} type={}",
+          snippet.getId(),
+          result.taskId(),
+          result.type());
       return false;
     }
     if (result.type() == TaskType.TEST) {
@@ -80,7 +91,37 @@ public class ResultProcessor {
       }
     }
     snippets.save(snippet);
+    boolean lint = result.type() == TaskType.LINT;
+    logApplied(
+        result,
+        lint ? snippet.getLintAttempts() : snippet.getFormatAttempts(),
+        lint ? snippet.getLintRequestedAt() : snippet.getFormatRequestedAt());
     return true;
+  }
+
+  private static void logApplied(
+      TaskResultEvent result, int storedAttempts, @Nullable Instant requestedAt) {
+    int attempts = result.attempts() != null ? result.attempts() : storedAttempts;
+    String latency =
+        requestedAt == null
+            ? ""
+            : " latencyMs=" + Math.max(0, Duration.between(requestedAt, Instant.now()).toMillis());
+    LogContext.info(
+        log,
+        "task.result.applied snippetId=%s taskId=%s type=%s status=%s attempts=%d%s"
+            .formatted(
+                result.snippetId(),
+                result.taskId(),
+                result.type(),
+                result.effectiveStatus(),
+                attempts,
+                latency),
+        LogContext.SNIPPET_ID,
+        result.snippetId(),
+        LogContext.TASK_ID,
+        result.taskId(),
+        LogContext.TASK_TYPE,
+        result.type());
   }
 
   /**
@@ -121,13 +162,18 @@ public class ResultProcessor {
   private boolean applyTest(TaskResultEvent result) {
     SnippetTest test = tests.findByTaskId(result.taskId()).orElse(null);
     if (test == null) {
-      log.debug("Result {} for an unknown test; ignoring", result.taskId());
+      log.debug(
+          "task.result.stale snippetId={} taskId={} type=TEST reason=unknown-test",
+          result.snippetId(),
+          result.taskId());
       return false;
     }
     boolean passed =
         result.effectiveStatus() == ResultStatus.OK && Boolean.TRUE.equals(result.passed());
     test.recordRun(passed ? TestStatus.PASSED : TestStatus.FAILED, result.errorMessage());
     tests.save(test);
+    LogContext.logTestFinished(log, test.getSnippetId(), test.getId(), passed);
+    logApplied(result, test.getAttempts(), test.getRequestedAt());
     return true;
   }
 
@@ -158,10 +204,21 @@ public class ResultProcessor {
       snippet.setFormatStatus(FormatStatus.FAILED);
       return;
     }
-    if (!formatted.equals(current)) {
+    boolean changed = !formatted.equals(current);
+    if (changed) {
       storage.save(snippet.getId(), formatted);
       ruleApplier.enqueueLint(snippet);
     }
     snippet.setFormatStatus(FormatStatus.DONE);
+    LogContext.info(
+        log,
+        "format.applied snippetId=%s taskId=%s changed=%s lintRequeued=%s"
+            .formatted(snippet.getId(), result.taskId(), changed, changed),
+        LogContext.SNIPPET_ID,
+        snippet.getId(),
+        LogContext.TASK_ID,
+        result.taskId(),
+        LogContext.TASK_TYPE,
+        TaskType.FORMAT);
   }
 }

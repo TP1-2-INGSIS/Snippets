@@ -1,13 +1,16 @@
 package com.ingsis.snippets.tasks;
 
+import com.ingsis.snippets.common.requestid.RequestId;
 import com.ingsis.snippets.snippet.model.Snippet;
 import com.ingsis.snippets.tests.model.SnippetTest;
 import java.util.List;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Tarea que Snippets publica en {@code tasks:printscript} (contrato LANG-2 ↔ SNIP-3). {@code rules}
- * es la config como JSON en un string.
+ * es la config como JSON en un string. {@code requestId} (opcional) es el {@code X-Request-ID} del
+ * request que la originó, para correlacionar logs entre servicios; null si no hubo request.
  */
 public record TaskEvent(
     UUID taskId,
@@ -19,7 +22,8 @@ public record TaskEvent(
     String rules,
     List<String> inputs,
     List<String> expectedOutputs,
-    String contentHash) {
+    String contentHash,
+    @Nullable String requestId) {
 
   /**
    * Arma la tarea para el contenido actual del snippet ({@code content}, leído de {@code
@@ -36,7 +40,8 @@ public record TaskEvent(
         rules,
         List.of(),
         List.of(),
-        ContentHash.sha256(content));
+        ContentHash.sha256(content),
+        RequestId.current());
   }
 
   /**
@@ -53,6 +58,7 @@ public record TaskEvent(
         "{}",
         List.copyOf(test.getInputs()),
         List.copyOf(test.getExpectedOutputs()),
-        ContentHash.sha256(content));
+        ContentHash.sha256(content),
+        RequestId.current());
   }
 }

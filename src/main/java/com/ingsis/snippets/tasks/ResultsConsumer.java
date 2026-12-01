@@ -1,5 +1,6 @@
 package com.ingsis.snippets.tasks;
 
+import com.ingsis.snippets.common.logging.LogContext;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
@@ -232,6 +233,21 @@ public class ResultsConsumer implements SmartLifecycle {
       ack(record.getId());
       return true;
     }
+    try (LogContext.Scope ignored =
+        LogContext.with(
+            LogContext.SNIPPET_ID,
+            event.snippetId(),
+            LogContext.TASK_ID,
+            event.taskId(),
+            LogContext.TASK_TYPE,
+            event.type())) {
+      applyResult(record, id, event);
+    }
+    return true;
+  }
+
+  private void applyResult(
+      MapRecord<String, Object, Object> record, String id, TaskResultEvent event) {
     try {
       processor.apply(event);
       failures.remove(id);
@@ -253,7 +269,6 @@ public class ResultsConsumer implements SmartLifecycle {
         log.warn("Applying result {} failed (delivery {}); will retry", id, failed, ex);
       }
     }
-    return true;
   }
 
   private long deliveryCount(RecordId id) {
