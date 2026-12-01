@@ -229,10 +229,12 @@ class ResultProcessorTest {
   }
 
   @Test
-  void formatOkStoresFormattedContent() {
+  void formatOkStoresFormattedContentInStorageAndTheSourceHash() {
     processor.apply(result(TaskType.FORMAT, ResultStatus.OK, null, "pretty"));
 
-    assertThat(snippet.getFormattedContent()).isEqualTo("pretty");
+    verify(storage).saveFormatted(snippet.getId(), "pretty");
+    assertThat(snippet.getFormattedContent()).isNull();
+    assertThat(snippet.getFormattedSourceHash()).isEqualTo(ContentHash.sha256("from-storage"));
     assertThat(snippet.getFormatStatus()).isEqualTo(FormatStatus.DONE);
   }
 
@@ -244,7 +246,8 @@ class ResultProcessorTest {
     snippet.setFormatStatus(FormatStatus.PENDING);
     processor.apply(result(TaskType.FORMAT, ResultStatus.OK, null, null));
     assertThat(snippet.getFormatStatus()).isEqualTo(FormatStatus.FAILED);
-    assertThat(snippet.getFormattedContent()).isNull();
+    assertThat(snippet.getFormattedSourceHash()).isNull();
+    verify(storage, org.mockito.Mockito.never()).saveFormatted(any(), any());
   }
 
   @Test
@@ -253,7 +256,7 @@ class ResultProcessorTest {
     processor.apply(event);
     processor.apply(event);
 
-    assertThat(snippet.getFormattedContent()).isEqualTo("pretty");
+    assertThat(snippet.getFormattedSourceHash()).isEqualTo(ContentHash.sha256("from-storage"));
     assertThat(snippet.getFormatStatus()).isEqualTo(FormatStatus.DONE);
   }
 

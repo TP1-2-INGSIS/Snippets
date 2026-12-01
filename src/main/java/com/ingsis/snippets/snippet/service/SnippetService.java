@@ -193,7 +193,8 @@ public class SnippetService {
       if (content == null) {
         content = storage.get(id); // cambió solo language o version
       }
-      snippet.setFormattedContent(null);
+      snippet.setFormattedSourceHash(null);
+      clearFormatted(id);
       snippet.setFormatStatus(com.ingsis.snippets.snippet.model.FormatStatus.DONE);
       validate(snippet.getLanguage(), content, snippet.getVersion());
       List<SourceError> violations =
@@ -251,6 +252,16 @@ public class SnippetService {
   /** An open circuit breaker stays a 503; any other failure becomes a 502 with context. */
   private static RuntimeException unavailableOr(RuntimeException ex, String message) {
     return ex instanceof ServiceUnavailableException ? ex : new DownstreamException(message, ex);
+  }
+
+  /** Best effort: la guardia del hash ya impide servir un formateado viejo. */
+  private void clearFormatted(UUID id) {
+    try {
+      storage.removeFormatted(id);
+    } catch (RuntimeException ex) {
+      org.slf4j.LoggerFactory.getLogger(SnippetService.class)
+          .warn("Could not remove stale formatted content of snippet {}", id, ex);
+    }
   }
 
   private void removeContentQuietly(UUID id) {

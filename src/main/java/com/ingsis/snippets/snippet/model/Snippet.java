@@ -50,6 +50,10 @@ public class Snippet {
   @Column(name = "formatted_content")
   private String formattedContent;
 
+  @Nullable
+  @Column(name = "formatted_source_hash", length = 64)
+  private String formattedSourceHash;
+
   @Column(name = "owner_id", nullable = false)
   private String ownerId;
 
@@ -172,6 +176,14 @@ public class Snippet {
 
   public void setFormattedContent(@Nullable String formattedContent) {
     this.formattedContent = formattedContent;
+  }
+
+  public @Nullable String getFormattedSourceHash() {
+    return formattedSourceHash;
+  }
+
+  public void setFormattedSourceHash(@Nullable String formattedSourceHash) {
+    this.formattedSourceHash = formattedSourceHash;
   }
 
   public String getOwnerId() {

@@ -54,6 +54,29 @@ class DatabaseSnippetStorageTest {
   }
 
   @Test
+  void formattedRoundTripsThroughTheColumnAndCanBeRemoved() {
+    UUID id = persist("println(1);");
+    assertThat(storage.getFormatted(id)).isEmpty();
+
+    storage.saveFormatted(id, "pretty");
+    assertThat(storage.getFormatted(id)).contains("pretty");
+    assertThat(snippets.findById(id).orElseThrow().getFormattedContent()).isEqualTo("pretty");
+
+    storage.removeFormatted(id);
+    assertThat(storage.getFormatted(id)).isEmpty();
+    storage.removeFormatted(UUID.randomUUID()); // fila inexistente: no falla
+  }
+
+  @Test
+  void getFormattedAndSaveFormattedOnMissingSnippetFail() {
+    UUID missing = UUID.randomUUID();
+    assertThatThrownBy(() -> storage.getFormatted(missing))
+        .isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> storage.saveFormatted(missing, "x"))
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
   void getOnARowWithoutContentFails() {
     UUID id = persist(null);
     assertThatThrownBy(() -> storage.get(id))

@@ -172,21 +172,96 @@ class AssetSnippetStorageTest {
   @Test
   void removeDeletes() {
     ASSETS.stubFor(delete(urlEqualTo(path)).willReturn(aResponse().withStatus(204)));
+    ASSETS.stubFor(delete(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(204)));
 
     storage.remove(id);
 
     ASSETS.verify(deleteRequestedFor(urlEqualTo(path)));
   }
 
+  private String formattedPath() {
+    return "/v1/assets/" + AssetSnippetStorage.formattedId(id);
+  }
+
+  @Test
+  void formattedIdIsDeterministicVersion3AndDifferentFromTheSnippetId() {
+    UUID derived = AssetSnippetStorage.formattedId(id);
+
+    assertThat(derived).isEqualTo(AssetSnippetStorage.formattedId(id));
+    assertThat(derived.version()).isEqualTo(3);
+    assertThat(derived).isNotEqualTo(id);
+    assertThat(AssetSnippetStorage.formattedId(UUID.randomUUID())).isNotEqualTo(derived);
+  }
+
+  @Test
+  void saveFormattedPutsUnderTheDerivedId() {
+    ASSETS.stubFor(put(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(200)));
+
+    storage.saveFormatted(id, "pretty");
+
+    ASSETS.verify(
+        putRequestedFor(urlEqualTo(formattedPath()))
+            .withHeader("Content-Type", equalTo("text/plain;charset=UTF-8"))
+            .withRequestBody(equalTo("pretty")));
+    ASSETS.verify(0, putRequestedFor(urlEqualTo(path)));
+  }
+
+  @Test
+  void getFormattedReturnsTheBlobOr404AsEmpty() {
+    ASSETS.stubFor(
+        get(urlEqualTo(formattedPath()))
+            .willReturn(
+                aResponse().withStatus(200).withBody("pretty ñ".getBytes(StandardCharsets.UTF_8))));
+    assertThat(storage.getFormatted(id)).contains("pretty ñ");
+
+    ASSETS.stubFor(get(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(404)));
+    assertThat(storage.getFormatted(id)).isEmpty();
+  }
+
+  @Test
+  void removeFormattedToleratesA404AndFailsOnServerErrors() {
+    ASSETS.stubFor(delete(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(404)));
+    storage.removeFormatted(id);
+    ASSETS.verify(deleteRequestedFor(urlEqualTo(formattedPath())));
+
+    ASSETS.stubFor(delete(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(503)));
+    assertThatThrownBy(() -> storage.removeFormatted(id)).isInstanceOf(DownstreamException.class);
+  }
+
+  @Test
+  void removeDeletesTheFormattedBlobFirstAndThenTheOriginal() {
+    ASSETS.stubFor(delete(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(404)));
+    ASSETS.stubFor(delete(urlEqualTo(path)).willReturn(aResponse().withStatus(204)));
+
+    storage.remove(id);
+
+    var requests = ASSETS.getAllServeEvents();
+    // getAllServeEvents is newest first
+    assertThat(requests).hasSize(2);
+    assertThat(requests.get(1).getRequest().getUrl()).isEqualTo(formattedPath());
+    assertThat(requests.get(0).getRequest().getUrl()).isEqualTo(path);
+  }
+
+  @Test
+  void removeKeepsTheOriginalWhenDeletingTheFormattedFails() {
+    ASSETS.stubFor(delete(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(503)));
+
+    assertThatThrownBy(() -> storage.remove(id)).isInstanceOf(DownstreamException.class);
+
+    ASSETS.verify(0, deleteRequestedFor(urlEqualTo(path)));
+  }
+
   @Test
   void removeOfAMissingBlobIsIdempotent() {
     ASSETS.stubFor(delete(urlEqualTo(path)).willReturn(aResponse().withStatus(404)));
+    ASSETS.stubFor(delete(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(404)));
 
     storage.remove(id);
   }
 
   @Test
   void removeServerErrorIsADownstreamError() {
+    ASSETS.stubFor(delete(urlEqualTo(formattedPath())).willReturn(aResponse().withStatus(204)));
     ASSETS.stubFor(delete(urlEqualTo(path)).willReturn(aResponse().withStatus(503)));
 
     assertThatThrownBy(() -> storage.remove(id)).isInstanceOf(DownstreamException.class);

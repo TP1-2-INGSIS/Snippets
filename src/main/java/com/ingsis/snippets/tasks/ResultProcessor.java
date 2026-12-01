@@ -115,9 +115,10 @@ public class ResultProcessor {
     }
   }
 
-  private static void applyFormat(Snippet snippet, TaskResultEvent result) {
+  private void applyFormat(Snippet snippet, TaskResultEvent result) {
     if (result.effectiveStatus() == ResultStatus.OK && result.formattedContent() != null) {
-      snippet.setFormattedContent(result.formattedContent());
+      storage.saveFormatted(snippet.getId(), result.formattedContent());
+      snippet.setFormattedSourceHash(result.contentHash());
       snippet.setFormatStatus(FormatStatus.DONE);
     } else {
       snippet.setFormatStatus(FormatStatus.FAILED);

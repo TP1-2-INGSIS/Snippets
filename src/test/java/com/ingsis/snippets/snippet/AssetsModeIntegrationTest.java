@@ -66,6 +66,8 @@ class AssetsModeIntegrationTest {
 
   @Autowired private SnippetContentMigrator migrator;
 
+  @Autowired private com.ingsis.snippets.tasks.ResultProcessor resultProcessor;
+
   @DynamicPropertySource
   static void downstreamProperties(DynamicPropertyRegistry registry) {
     registry.add("services.language.url", DOWNSTREAM::baseUrl);
@@ -162,6 +164,47 @@ class AssetsModeIntegrationTest {
     api().delete().uri("/snippets/{id}", created.id()).retrieve().toBodilessEntity();
     ASSETS.verify(deleteRequestedFor(urlEqualTo(path)));
     assertThat(snippets.findById(created.id())).isEmpty();
+  }
+
+  @Test
+  void formatResultGoesToAssetsAndLeavesTheColumnNull() {
+    Snippet row =
+        snippets.save(
+            new Snippet(UUID.randomUUID(), "n", null, "printscript", "1.1", null, "user-ana"));
+    UUID formatTask = UUID.randomUUID();
+    row.markFormatPending(java.time.Instant.now(), 0, formatTask);
+    snippets.save(row);
+    String original = "println(1);";
+    ASSETS.stubFor(
+        get(urlEqualTo("/v1/assets/" + row.getId()))
+            .willReturn(aResponse().withStatus(200).withBody(original)));
+    String formattedPath =
+        "/v1/assets/"
+            + com.ingsis.snippets.snippet.storage.AssetSnippetStorage.formattedId(row.getId());
+    ASSETS.stubFor(put(urlEqualTo(formattedPath)).willReturn(aResponse().withStatus(200)));
+
+    resultProcessor.apply(
+        new com.ingsis.snippets.tasks.TaskResultEvent(
+            formatTask,
+            row.getId(),
+            com.ingsis.snippets.tasks.TaskType.FORMAT,
+            com.ingsis.snippets.tasks.ContentHash.sha256(original),
+            1,
+            com.ingsis.snippets.tasks.ResultStatus.OK,
+            true,
+            java.util.List.of(),
+            "println(1);\n",
+            null,
+            null,
+            null));
+
+    ASSETS.verify(
+        putRequestedFor(urlEqualTo(formattedPath)).withRequestBody(equalTo("println(1);\n")));
+    Snippet reloaded = snippets.findById(row.getId()).orElseThrow();
+    assertThat(reloaded.getFormattedContent()).isNull();
+    assertThat(reloaded.getContent()).isNull();
+    assertThat(reloaded.getFormattedSourceHash())
+        .isEqualTo(com.ingsis.snippets.tasks.ContentHash.sha256(original));
   }
 
   @Test

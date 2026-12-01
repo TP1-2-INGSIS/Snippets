@@ -80,13 +80,47 @@ public class AssetSnippetStorage implements SnippetStorage {
     return legacy;
   }
 
+  /**
+   * Id con el que se guarda el formateado en Assets. Es un UUID v3 (por nombre) determinístico
+   * derivado del id del snippet, así no hace falta guardarlo en la base. No puede chocar con los
+   * ids de snippets, que son v4 (aleatorios), ni con el original del mismo snippet.
+   */
+  public static UUID formattedId(UUID snippetId) {
+    return UUID.nameUUIDFromBytes(("formatted:" + snippetId).getBytes(StandardCharsets.UTF_8));
+  }
+
+  /** PUT (upsert) del formateado bajo su id derivado. */
+  @Override
+  public void saveFormatted(UUID snippetId, String formatted) {
+    upload(formattedId(snippetId), formatted, false);
+  }
+
+  @Override
+  public Optional<String> getFormatted(UUID snippetId) {
+    return fetch(formattedId(snippetId));
+  }
+
+  @Override
+  public void removeFormatted(UUID snippetId) {
+    delete(formattedId(snippetId));
+  }
+
+  /**
+   * Borra primero el formateado y después el original: si algo falla queda a lo sumo una caché
+   * huérfana y el borrado se puede reintentar.
+   */
   @Override
   public void remove(UUID snippetId) {
+    delete(formattedId(snippetId));
+    delete(snippetId);
+  }
+
+  private void delete(UUID assetId) {
     DownstreamCalls.call(
         SERVICE,
         () -> {
           try {
-            client.delete().uri("/v1/assets/{id}", snippetId).retrieve().toBodilessEntity();
+            client.delete().uri("/v1/assets/{id}", assetId).retrieve().toBodilessEntity();
             return Boolean.TRUE;
           } catch (HttpClientErrorException.NotFound notFound) {
             return Boolean.TRUE; // ya no estaba: idempotente
