@@ -1,6 +1,7 @@
 package com.ingsis.snippets.tasks;
 
 import com.ingsis.snippets.common.logging.LogContext;
+import com.newrelic.api.agent.Trace;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
@@ -246,6 +247,11 @@ public class ResultsConsumer implements SmartLifecycle {
     return true;
   }
 
+  /**
+   * {@code dispatcher = true} abre una transacción de New Relic por resultado aplicado: este hilo
+   * corre fuera de un request, y sin transacción sus logs salen sin {@code trace.id}.
+   */
+  @Trace(dispatcher = true)
   private void applyResult(
       MapRecord<String, Object, Object> record, String id, TaskResultEvent event) {
     try {

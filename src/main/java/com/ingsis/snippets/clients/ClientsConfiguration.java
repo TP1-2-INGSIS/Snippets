@@ -51,7 +51,8 @@ public class ClientsConfiguration {
 
   /**
    * A client for one downstream service: its own connect/read timeouts, X-Request-ID,
-   * X-Internal-Token and, last (closest to the wire), the circuit breaker and GET retry.
+   * X-Internal-Token, the call log and, last (closest to the wire), the circuit breaker and GET
+   * retry. The log goes before the breaker so it also records the calls the breaker rejects.
    */
   public static RestClient restClient(
       RestClient.Builder builder,
@@ -68,6 +69,7 @@ public class ClientsConfiguration {
         .requestFactory(requestFactory)
         .requestInterceptor(new RequestIdInterceptor())
         .requestInterceptor(token.interceptor())
+        .requestInterceptor(new DownstreamLogInterceptor(breaker.getName()))
         .requestInterceptor(new ResilienceInterceptor(breaker, properties.retry()))
         .build();
   }

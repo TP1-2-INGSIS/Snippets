@@ -1,5 +1,6 @@
 package com.ingsis.snippets.tasks;
 
+import com.ingsis.snippets.common.logging.LogContext;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -60,10 +61,29 @@ public class TaskPublisher {
           .add(
               StreamRecords.string(Map.of("data", mapper.writeValueAsString(event)))
                   .withStreamKey(properties.stream()));
-      return true;
     } catch (RuntimeException ex) {
       log.warn("Could not publish task {} for snippet {}", event.taskId(), event.snippetId(), ex);
       return false;
+    }
+    logPublished(event);
+    return true;
+  }
+
+  /** Solo ids y tipo: nunca el contenido ni las reglas de la tarea. */
+  private void logPublished(TaskEvent event) {
+    try {
+      LogContext.info(
+          log,
+          "task.published taskId=%s snippetId=%s type=%s stream=%s"
+              .formatted(event.taskId(), event.snippetId(), event.type(), properties.stream()),
+          LogContext.SNIPPET_ID,
+          event.snippetId(),
+          LogContext.TASK_ID,
+          event.taskId(),
+          LogContext.TASK_TYPE,
+          event.type());
+    } catch (RuntimeException ex) {
+      // Observar nunca puede cambiar el resultado de la publicación.
     }
   }
 }
