@@ -11,6 +11,8 @@ import jakarta.websocket.WebSocketContainer;
 import java.net.URI;
 import java.util.concurrent.TimeUnit;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.WebSocketHandler;
@@ -27,6 +29,8 @@ import org.springframework.web.util.UriComponentsBuilder;
  */
 @Component
 class LanguageConnector {
+
+  private static final Logger log = LoggerFactory.getLogger(LanguageConnector.class);
 
   static final long CONNECT_TIMEOUT_SECONDS = 5;
 
@@ -81,6 +85,7 @@ class LanguageConnector {
       WebSocketSession session =
           client.execute(handler, headers, uri).get(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
       breaker.onSuccess(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+      logConnected(language, start);
       return session;
     } catch (InterruptedException e) {
       breaker.releasePermission();
@@ -89,6 +94,18 @@ class LanguageConnector {
     } catch (Exception e) {
       breaker.onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, e);
       throw new IllegalStateException("Language service unreachable", e);
+    }
+  }
+
+  /** Solo el lenguaje y la duración del handshake; el fallo ya lo loguean los handlers. */
+  private static void logConnected(String language, long startNanos) {
+    try {
+      log.info(
+          "language.ws.connected language={} durationMs={}",
+          language,
+          (System.nanoTime() - startNanos) / 1_000_000);
+    } catch (RuntimeException ex) {
+      // Observar nunca puede romper la conexión.
     }
   }
 
